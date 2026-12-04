@@ -185,7 +185,13 @@ def main():
         try:
             analysis = analyze_ad(ad, pricelist)
             asking = price_amount if isinstance(price_amount, (int, float)) else 0
-            margin = analysis.get("gesamtwert", 0) - asking
+            variant_key = {"FAT": "PS4", "Slim": "PS4 Slim", "Pro": "PS4 Pro"}.get(
+                analysis.get("variante"), "PS4"
+            )
+            rental_bonus = pricelist.get("rental_bonus", {}).get(variant_key, 0)
+            if analysis.get("konsolen_wert", 0) <= 0:
+                rental_bonus = 0
+            margin = analysis.get("gesamtwert", 0) + rental_bonus - asking
 
             if margin >= pricelist.get("margin_threshold", 30):
                 warn = ""
@@ -198,7 +204,8 @@ def main():
                     f"Geschaetzter Wert: {analysis.get('gesamtwert')} EUR "
                     f"(Konsole {analysis.get('variante')}: {analysis.get('konsolen_wert')} EUR, "
                     f"{analysis.get('controller_anzahl')} Controller: {analysis.get('controller_wert')} EUR, "
-                    f"{analysis.get('spiele_anzahl')} Spiele: {analysis.get('spiele_wert')} EUR)\n"
+                    f"{analysis.get('spiele_anzahl')} Spiele: {analysis.get('spiele_wert')} EUR)"
+                    f"{f' + Miete {rental_bonus} EUR' if rental_bonus else ''}\n"
                     f"Begruendung: {analysis.get('begruendung')}{warn}\n"
                     f"{url}"
                 )
