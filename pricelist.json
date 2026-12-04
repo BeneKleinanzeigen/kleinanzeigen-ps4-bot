@@ -2,13 +2,18 @@
   "console": {
     "PS4": 60,
     "PS4 Slim": 70,
-    "PS4 Pro": 90
+    "PS4 Pro": 110
+  },
+  "rental_bonus": {
+    "PS4": 10,
+    "PS4 Slim": 10,
+    "PS4 Pro": 0
   },
   "controller": {
-    "schwarz": 19,
+    "schwarz": 17,
     "farbig": 25
   },
   "game_flat_price": 3,
-  "margin_threshold": 30,
+  "margin_threshold": 25,
   "condition_note": "Konsole darf nicht defekt sein, Laufwerk und alle Funktionen muessen laut Beschreibung funktionieren. Speichergroesse, Kabel und OVP sind fuer den Preis irrelevant."
 }
