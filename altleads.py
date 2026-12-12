@@ -124,6 +124,19 @@ def preisbaender(lo, hi, schritt=15):
     return b
 
 
+def tag(s, ende=False):
+    """'30.11.' oder '30.11.2026' -> datetime; Jahr automatisch (nie in der Zukunft)"""
+    m = re.match(r"\s*(\d{1,2})\.(\d{1,2})\.?(\d{4})?", s or "")
+    if not m:
+        return None
+    heute = datetime.now()
+    jahr = int(m.group(3)) if m.group(3) else heute.year
+    d = datetime(jahr, int(m.group(2)), int(m.group(1)))
+    if not m.group(3) and d > heute:
+        d = d.replace(year=jahr - 1)
+    return d + timedelta(hours=23, minutes=59) if ende else d
+
+
 def such_url(seite, args, lo=None, hi=None, begriff="ps4"):
     preis = f"preis:{lo if lo is not None else args.min_preis}:{hi if hi is not None else args.max_preis}"
     teile = ["s-konsolen"]
@@ -270,6 +283,8 @@ def main():
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--ohne-sicher", action="store_true", help="auch Inserate ohne Sicher bezahlen")
+    ap.add_argument("--von", default="", help="Inseratdatum ab, z.B. 30.11.")
+    ap.add_argument("--bis", default="", help="Inseratdatum bis, z.B. 06.12.")
     ap.add_argument("--test", action="store_true",
                     help="kleiner Probelauf: 1 Suchbegriff, wenige Seiten, max. 15 Inserate im Detail")
     ap.add_argument("--debug", default="", help="Link einer Anzeige: zeigt, wo die Merk-Zahl steht")
@@ -279,9 +294,25 @@ def main():
         return
 
     if args.test:
-        args.seiten = 1
         SUCHBEGRIFFE[:] = ["ps4"]
         print("PROBELAUF: nur ein kleiner Ausschnitt.")
+    von, bis = tag(args.von), tag(args.bis, ende=True)
+    if (args.von and not von) or (args.bis and not bis):
+        print("Datum bitte so angeben: --von 30.11. --bis 06.12.")
+        sys.exit(1)
+    if von or bis:
+        print(f"Zeitraum Inseratdatum: {von:%d.%m.%Y} bis {bis:%d.%m.%Y}" if von and bis
+              else f"Zeitraum: von {args.von or '-'} bis {args.bis or '-'}")
+
+    def im_zeitraum(d):
+        if d is None:
+            return True
+        if von and d < von:
+            return False
+        if bis and d > bis:
+            return False
+        return True
+
     pl = lade_preisliste()
     min_marge = args.min_marge if args.min_marge is not None else 0
     jetzt = datetime.now()
@@ -303,6 +334,9 @@ def main():
                     kandidaten.append(a)
                 gefunden += len(neu)
                 time.sleep(2)
+                # Ergebnisse sind nach Datum sortiert: alles aelter als "von" -> naechste Preisstufe
+                if von and ads and all(a["datum"] and a["datum"] < von for a in ads):
+                    break
                 if len(ads) < 20 or not neu:
                     break
             print(f"  '{begriff}' {lo}-{hi} EUR: {gefunden} neue Inserate (gesamt {len(kandidaten)})")
@@ -312,7 +346,7 @@ def main():
         sys.exit(1)
 
     vorab = []
-    raus = {"zu neu": 0, "Titel passt nicht": 0, "kein Preis": 0, "nicht gesenkt": 0}
+    raus = {"zu neu/ausserhalb Zeitraum": 0, "Titel passt nicht": 0, "kein Preis": 0, "nicht gesenkt": 0}
     for a in kandidaten:
         tl = a["titel"].lower()
         if any(w in tl for w in SCHLECHTE_WOERTER):
@@ -321,8 +355,12 @@ def main():
         if not a["preis"]:
             raus["kein Preis"] += 1
             continue
-        if a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
-            raus["zu neu"] += 1
+        if von or bis:
+            if not im_zeitraum(a["datum"]):
+                raus["zu neu/ausserhalb Zeitraum"] += 1
+                continue
+        elif a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
+            raus["zu neu/ausserhalb Zeitraum"] += 1
             continue
         if args.nur_gesenkt and not a["alter_preis"]:
             raus["nicht gesenkt"] += 1
@@ -360,7 +398,9 @@ def main():
             grund = "Defekt laut Beschreibung"
         elif MAX_BESUCHER and a["besucher"] and a["besucher"] > MAX_BESUCHER:
             grund = f"sehr viele Aufrufe ({a['besucher']})"
-        elif a["online_seit"] and (jetzt - a["online_seit"]).days < args.min_alter:
+        elif (von or bis) and not im_zeitraum(a["online_seit"]):
+            grund = "ausserhalb Zeitraum"
+        elif not (von or bis) and a["online_seit"] and (jetzt - a["online_seit"]).days < args.min_alter:
             grund = "zu neu"
         if grund:
             fakes.append((a, grund))
@@ -394,7 +434,7 @@ def main():
     ohne = sum(1 for _, g in fakes if g == "kein Sicher bezahlen")
     print(f"  davon ohne Sicher bezahlen: {ohne}")
     for a, g in fakes:
-        if g == "kein Sicher bezahlen":
+        if g in ("kein Sicher bezahlen", "ausserhalb Zeitraum"):
             continue
         print(f"  - {a['preis']} EUR {a['titel'][:45]} -> {g}")
 
