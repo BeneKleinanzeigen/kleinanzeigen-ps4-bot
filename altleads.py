@@ -70,16 +70,19 @@ def lade_env():
     return env
 
 
-def hole(url, versuche=3):
+class Geblockt(Exception):
+    pass
+
+
+def hole(url, versuche=2):
     for i in range(versuche):
         try:
             r = S.get(url, timeout=25)
             if r.status_code == 200:
                 return r.text
             if r.status_code in (403, 429):
-                print(f"  ! Kleinanzeigen blockt gerade ({r.status_code}), warte 30s ...")
-                time.sleep(30)
-                continue
+                # Sicherheitsbremse: sofort komplett aufhoeren, nichts erzwingen
+                raise Geblockt(r.status_code)
             return None
         except requests.RequestException as e:
             print("  ! Netzwerkfehler:", e)
@@ -267,12 +270,18 @@ def main():
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--ohne-sicher", action="store_true", help="auch Inserate ohne Sicher bezahlen")
+    ap.add_argument("--test", action="store_true",
+                    help="kleiner Probelauf: 1 Suchbegriff, wenige Seiten, max. 15 Inserate im Detail")
     ap.add_argument("--debug", default="", help="Link einer Anzeige: zeigt, wo die Merk-Zahl steht")
     args = ap.parse_args()
     if args.debug:
         debug_anzeige(args.debug)
         return
 
+    if args.test:
+        args.seiten = 1
+        SUCHBEGRIFFE[:] = ["ps4"]
+        print("PROBELAUF: nur ein kleiner Ausschnitt.")
     pl = lade_preisliste()
     min_marge = args.min_marge if args.min_marge is not None else 0
     jetzt = datetime.now()
@@ -293,7 +302,7 @@ def main():
                     gesehen.add(a["id"])
                     kandidaten.append(a)
                 gefunden += len(neu)
-                time.sleep(1.2)
+                time.sleep(2)
                 if len(ads) < 20 or not neu:
                     break
             print(f"  '{begriff}' {lo}-{hi} EUR: {gefunden} neue Inserate (gesamt {len(kandidaten)})")
@@ -322,10 +331,12 @@ def main():
     print(f"\n{len(kandidaten)} Inserate gelesen, {len(vorab)} kommen in die Detailpruefung "
           f"(aussortiert: {raus})")
 
+    if args.test:
+        vorab = vorab[:15]
     leads, fakes = [], []
     for i, a in enumerate(vorab, 1):
         html = hole(a["url"])
-        time.sleep(1.2)
+        time.sleep(2)
         if not html:
             continue
         d = parse_detail(html)
@@ -395,4 +406,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Geblockt as e:
+        print(f"\nKleinanzeigen hat abgelehnt (Code {e}). Suche wurde sicherheitshalber SOFORT "
+              "beendet. Bitte Ausgabe an Claude schicken und nicht gleich nochmal starten.")
+        sys.exit(2)
