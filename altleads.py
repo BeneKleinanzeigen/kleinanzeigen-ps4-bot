@@ -7,7 +7,7 @@ Aufruf auf dem Server:
     cd /root/ps4bot && python3 altleads.py
 
 Optionen (alle optional):
-    --seiten 25        wie viele Suchergebnis-Seiten (je ~25 Inserate)
+    --seiten 50        max. Seiten je Preisstufe (je ~25 Inserate)
     --min-alter 7      Inserat muss mind. so viele Tage online sein
     --nur-gesenkt      nur Inserate mit sichtbarer Preissenkung (durchgestrichener Preis)
     --plz 10115 --umkreis 100   nur im Umkreis um eine PLZ (km)
@@ -110,8 +110,19 @@ def datum(s):
     return None
 
 
-def such_url(seite, args):
-    preis = f"preis:{args.min_preis}:{args.max_preis}"
+SUCHBEGRIFFE = ["ps4", "playstation-4"]
+
+
+def preisbaender(lo, hi, schritt=15):
+    b, x = [], lo
+    while x <= hi:
+        b.append((x, min(x + schritt - 1, hi)))
+        x += schritt
+    return b
+
+
+def such_url(seite, args, lo=None, hi=None, begriff="ps4"):
+    preis = f"preis:{lo if lo is not None else args.min_preis}:{hi if hi is not None else args.max_preis}"
     teile = ["s-konsolen"]
     if args.plz:
         teile.append(args.plz)
@@ -119,7 +130,7 @@ def such_url(seite, args):
         teile.append(f"seite:{seite}")
     teile.append(preis)
     kat = "k0c279" + (f"r{args.umkreis}" if args.plz else "")
-    return f"{BASE}/{'/'.join(teile)}/ps4/{kat}"
+    return f"{BASE}/{'/'.join(teile)}/{begriff}/{kat}"
 
 
 def parse_suche(html):
@@ -160,6 +171,7 @@ def parse_detail(html):
         "online_seit": datum(text(m_extra.group(1))) if m_extra else None,
         "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
         "gemerkt": gemerkt(html),
+        "sicher": sicher_bezahlen(html),
         "zufriedenheit": ("TOP Zufriedenheit" in t) or ("Sehr freundlich" in t),
         "verkauft": ("Reserviert" in t[:3000]) or ("Gelöscht" in t[:3000]),
     }
@@ -172,6 +184,18 @@ MERK_MUSTER = [
 ]
 
 
+SICHER_MUSTER = [
+    r'>\s*Sicher bezahlen\s*<',
+    r'>\s*Direkt kaufen\s*<',
+    r'"(?:buyNowEnabled|isBuyNowEnabled|buyNow|securePayment|paymentEnabled|isPaymentEnabled|secureCheckout)"\s*:\s*true',
+    r'id="viewad-(?:buy-now|payment|secure-payment)',
+]
+
+
+def sicher_bezahlen(html):
+    return any(re.search(m, html) for m in SICHER_MUSTER)
+
+
 def gemerkt(html):
     for m in MERK_MUSTER:
         r = re.search(m, html)
@@ -182,8 +206,9 @@ def gemerkt(html):
 
 def debug_anzeige(url):
     html = hole(url) or ""
-    print("Seite geladen:", len(html), "Zeichen. Gefundene Merk-Zahl:", gemerkt(html))
-    for w in ("watch", "merk", "favor", "heart", "herz", "bookmark", "numVisits"):
+    print("Seite geladen:", len(html), "Zeichen. Gefundene Merk-Zahl:", gemerkt(html),
+          "| Sicher bezahlen erkannt:", sicher_bezahlen(html))
+    for w in ("sicher bezahlen", "direkt kaufen", "buyNow", "payment", "watch", "merk", "favor", "heart", "herz", "bookmark", "numVisits"):
         for m in list(re.finditer(w, html, re.I))[:4]:
             print(f"[{w}]", html[max(0, m.start() - 120):m.end() + 120].replace("\n", " "))
 
@@ -231,16 +256,17 @@ def telegram(env, text_):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--seiten", type=int, default=25)
+    ap.add_argument("--seiten", type=int, default=50)
     ap.add_argument("--min-alter", type=int, default=7)
-    ap.add_argument("--min-preis", type=int, default=25)
-    ap.add_argument("--max-preis", type=int, default=130)
+    ap.add_argument("--min-preis", type=int, default=50)
+    ap.add_argument("--max-preis", type=int, default=150)
     ap.add_argument("--min-marge", type=int, default=None,
                     help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--ohne-sicher", action="store_true", help="auch Inserate ohne Sicher bezahlen")
     ap.add_argument("--debug", default="", help="Link einer Anzeige: zeigt, wo die Merk-Zahl steht")
     args = ap.parse_args()
     if args.debug:
@@ -251,22 +277,26 @@ def main():
     min_marge = args.min_marge if args.min_marge is not None else 0
     jetzt = datetime.now()
 
-    print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR, {args.seiten} Seiten ...")
+    print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR "
+          f"(in Preisstufen, je bis {args.seiten} Seiten) ...")
     kandidaten, gesehen = [], set()
-    for seite in range(1, args.seiten + 1):
-        html = hole(such_url(seite, args))
-        if not html:
-            print(f"  Seite {seite}: keine Antwort, stoppe.")
-            break
-        ads = parse_suche(html)
-        neu = [a for a in ads if a["id"] not in gesehen]
-        print(f"  Seite {seite}: {len(ads)} Inserate")
-        if not neu:
-            break
-        for a in neu:
-            gesehen.add(a["id"])
-            kandidaten.append(a)
-        time.sleep(1.5)
+    for begriff in SUCHBEGRIFFE:
+        for lo, hi in preisbaender(args.min_preis, args.max_preis):
+            gefunden = 0
+            for seite in range(1, args.seiten + 1):
+                html = hole(such_url(seite, args, lo, hi, begriff))
+                if not html:
+                    break
+                ads = parse_suche(html)
+                neu = [a for a in ads if a["id"] not in gesehen]
+                for a in neu:
+                    gesehen.add(a["id"])
+                    kandidaten.append(a)
+                gefunden += len(neu)
+                time.sleep(1.2)
+                if len(ads) < 20 or not neu:
+                    break
+            print(f"  '{begriff}' {lo}-{hi} EUR: {gefunden} neue Inserate (gesamt {len(kandidaten)})")
 
     if not kandidaten:
         print("\nKeine Inserate gelesen. Bitte die Ausgabe oben an Claude schicken.")
@@ -307,7 +337,9 @@ def main():
         bes = d["beschreibung"].lower()
 
         grund = None
-        if d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
+        if not d["sicher"] and not args.ohne_sicher:
+            grund = "kein Sicher bezahlen"
+        elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
             grund = f"{d['gemerkt']}x gemerkt"
@@ -339,11 +371,20 @@ def main():
             f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
+    geprueft = [a for a in vorab if "sicher" in a]
+    if geprueft and not any(a["sicher"] for a in geprueft):
+        print("HINWEIS: Bei KEINEM Inserat wurde 'Sicher bezahlen' erkannt - die Erkennung passt "
+              "vermutlich nicht. Bitte 'python3 altleads.py --debug <Link mit Sicher bezahlen>' "
+              "ausfuehren und Ausgabe an Claude schicken.")
     if leads and all(a.get("gemerkt") is None for a in leads):
         print("HINWEIS: Merk-Zahl (Herz) wurde nicht gefunden -> Filter >10x gemerkt war AUS. "
               "Bitte 'python3 altleads.py --debug <Link>' ausfuehren und Ausgabe an Claude schicken.")
     print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
+    ohne = sum(1 for _, g in fakes if g == "kein Sicher bezahlen")
+    print(f"  davon ohne Sicher bezahlen: {ohne}")
     for a, g in fakes:
+        if g == "kein Sicher bezahlen":
+            continue
         print(f"  - {a['preis']} EUR {a['titel'][:45]} -> {g}")
 
     with open(os.path.join(HERE, "altleads.txt"), "w", encoding="utf-8") as f:
