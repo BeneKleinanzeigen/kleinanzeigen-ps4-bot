@@ -171,6 +171,7 @@ def parse_suche(html):
             "preis": zahl(text(m_preis.group(1))) if m_preis else None,
             "alter_preis": zahl(text(m_alt.group(1))) if m_alt else None,
             "datum": datum(text(m_dat.group(1))) if m_dat else None,
+            "datum_roh": text(m_dat.group(1))[:30] if m_dat else "(kein Datum gefunden)",
             "ort": text(m_ort.group(1)) if m_ort else "",
             "gewerblich": "Gewerblich" in block,
         })
@@ -274,7 +275,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seiten", type=int, default=50)
     ap.add_argument("--min-alter", type=int, default=7)
-    ap.add_argument("--min-preis", type=int, default=50)
+    ap.add_argument("--min-preis", type=int, default=25)
     ap.add_argument("--max-preis", type=int, default=150)
     ap.add_argument("--min-marge", type=int, default=None,
                     help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
@@ -295,6 +296,7 @@ def main():
 
     if args.test:
         SUCHBEGRIFFE[:] = ["ps4"]
+        args.seiten = 3
         print("PROBELAUF: nur ein kleiner Ausschnitt.")
     von, bis = tag(args.von), tag(args.bis, ende=True)
     if (args.von and not von) or (args.bis and not bis):
@@ -341,6 +343,10 @@ def main():
                     break
             print(f"  '{begriff}' {lo}-{hi} EUR: {gefunden} neue Inserate (gesamt {len(kandidaten)})")
 
+    if args.test:
+        print("\nBeispiele (zur Kontrolle):")
+        for a in kandidaten[:5]:
+            print(f"  {a['preis_text']!r} | Datum: {a['datum_roh']!r} | {a['titel'][:40]}")
     if not kandidaten:
         print("\nKeine Inserate gelesen. Bitte die Ausgabe oben an Claude schicken.")
         sys.exit(1)
