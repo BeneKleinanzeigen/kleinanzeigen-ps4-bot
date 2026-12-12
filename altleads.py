@@ -27,7 +27,7 @@ BASE = "https://www.kleinanzeigen.de"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---- Fake-Filter -----------------------------------------------------------
-MIN_KONTO_TAGE = 90        # Verkaeufer muss mind. so lange bei Kleinanzeigen sein
+MIN_KONTO_TAGE = 180       # Verkaeufer muss mind. so lange (Tage) bei Kleinanzeigen sein
 MAX_GEMERKT = 10          # mehr als 10x gemerkt (Herz) -> Fake-Verdacht, raus
 MAX_BESUCHER = None        # z.B. 1500 -> Inserate mit mehr Aufrufen raus (None = aus)
 SCHLECHTE_WOERTER = [
@@ -38,7 +38,8 @@ SCHLECHTE_WOERTER = [
 ]
 ZUBEHOER = ["controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
             "kabel", "fernbedienung", "stand", "lüfter"]
-KONSOLE = ["konsole", "slim", " pro", "bundle", " mit ", "+", "&"]
+KONSOLE = ["konsole", "slim", "ps4 pro", "playstation 4 pro", "bundle"]
+KONSOLE_PFLICHT = re.compile(r"ps\s?4|playstation\s?4|playstation|konsole")
 WARN_WOERTER = [  # typische Betrugs-Texte -> Inserat raus
     "nur versand", "nur paypal freunde", "whatsapp", "nur überweisung",
     "nur ueberweisung", "bin im ausland", "kein abholen",
@@ -175,7 +176,8 @@ def parse_suche(html):
         ads.append({
             "id": m_id.group(1),
             "url": BASE + m_href.group(1),
-            "titel": text(m_titel.group(1)) if m_titel else "",
+            "titel": (text(m_titel.group(1)) if m_titel else "")
+            or m_href.group(1).split("/")[2].replace("-", " "),
             "preis_text": text(m_preis.group(1)) if m_preis else "",
             "preis": zahl(text(m_preis.group(1))) if m_preis else None,
             "alter_preis": zahl(text(m_alt.group(1))) if m_alt else None,
@@ -293,9 +295,18 @@ def besucher(ad_id):
 
 def schaetze_wert(titel, beschr, pl):
     t = (titel + " " + beschr).lower()
-    if re.search(r"\bpro\b", t):
+    tl, bl = titel.lower(), beschr.lower()
+    pro_re = r"(ps4|playstation\s*4)\s*pro\b"
+    # Variante zuerst aus dem Titel, nur wenn dort nichts steht aus der Beschreibung
+    if re.search(pro_re, tl):
         var = "PS4 Pro"
-    elif "slim" in t:
+    elif "slim" in tl:
+        var = "PS4 Slim"
+    elif re.search(r"\b(normal|fat|phat|original|cuh-1[01]\d\d)\b", tl):
+        var = "PS4"
+    elif re.search(pro_re, bl) and not re.search(r"(kein|nicht)\w*\s+(eine\s+)?" + pro_re, bl):
+        var = "PS4 Pro"
+    elif "slim" in bl and not re.search(r"(kein|nicht)\w*\s+(eine\s+)?(ps4\s+)?slim", bl):
         var = "PS4 Slim"
     else:
         var = "PS4"
@@ -434,7 +445,11 @@ def main():
         if any(w in tl for w in SCHLECHTE_WOERTER):
             raus["Titel passt nicht"] += 1
             continue
-        if any(w in tl for w in ZUBEHOER) and not any(w in tl for w in KONSOLE):
+        if not KONSOLE_PFLICHT.search(tl) or (
+                any(w in tl for w in ZUBEHOER) and not any(w in tl for w in KONSOLE)
+                and not re.search(r"(ps4|playstation\s?4)\s*(\+|mit|inkl|&|und)", tl)
+                and not ("ohne controller" in tl or (re.search(r"\d+\s?(gb|tb)\b", tl)
+                         and not re.search(r"festplatte|hdd|ssd", tl)))):
             raus["Titel passt nicht"] += 1
             continue
         if not a["preis"]:
@@ -502,7 +517,7 @@ def main():
     for a in leads:
         gesenkt = f" (vorher {a['alter_preis']} EUR)" if a["alter_preis"] else ""
         seit = f"{a['online_seit']:%d.%m.}" if a.get("online_seit") else "?"
-        konto = f"{a['aktiv_seit']:%Y}" if a.get("aktiv_seit") else "?"
+        konto = f"{a['aktiv_seit']:%m.%Y}" if a.get("aktiv_seit") else "?"
         zeilen.append(
             f"{a['preis']} EUR{gesenkt} | {a['variante']}, {a['controller']} Contr."
             f"{', ' + str(a['spiele']) + ' Spiele' if a['spiele'] else ''} | Wert ~{a['wert']} | "
