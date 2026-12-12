@@ -230,6 +230,33 @@ def debug_anzeige(url):
             print(f"[{w}]", html[max(0, m.start() - 120):m.end() + 120].replace("\n", " "))
 
 
+def kompakt(h):
+    h = re.sub(r"<svg.*?</svg>", "", h, flags=re.S)
+    h = re.sub(r"<script.*?</script>", "", h, flags=re.S)
+    h = re.sub(r'\s(?:srcset|src|style|alt|loading|aria-[a-z-]+|tabindex|rel|target)="[^"]*"', "", h)
+    return re.sub(r"\s+", " ", h)
+
+
+def html_check(args):
+    html = hole(such_url(1, args, 60, 90, "ps4")) or ""
+    print("=== SUCHSEITE ===", len(html), "Zeichen")
+    print("Marker:", {k: (k in html) for k in ("__NEXT_DATA__", "ld+json", "<article", "data-adid", "aditem")})
+    teile = re.split(r"<article\s", html)
+    if len(teile) > 1:
+        print("ERSTES INSERAT:", kompakt("<article " + teile[1].split("</article>")[0])[:2500])
+    m = re.search(r'data-href="(/s-anzeige/[^"]+)"', html) or re.search(r'href="(/s-anzeige/[^"]+)"', html)
+    if not m:
+        return
+    time.sleep(2)
+    d = hole(BASE + m.group(1)) or ""
+    print("\n=== ANZEIGE ===", BASE + m.group(1), len(d), "Zeichen")
+    t = kompakt(d)
+    for w in ("Aktiv seit", "viewad-extra-info", "viewad-price", "Sicher bezahlen", "Direkt kaufen",
+              "gemerkt", "watchlist", "Merken"):
+        i = t.find(w)
+        print(f"[{w}]", t[max(0, i - 150):i + 200] if i >= 0 else "-- nicht gefunden --")
+
+
 def besucher(ad_id):
     try:
         r = S.get(f"{BASE}/s-vac-inc-get.json", params={"adId": ad_id}, timeout=15)
@@ -288,8 +315,12 @@ def main():
     ap.add_argument("--bis", default="", help="Inseratdatum bis, z.B. 06.12.")
     ap.add_argument("--test", action="store_true",
                     help="kleiner Probelauf: 1 Suchbegriff, wenige Seiten, max. 15 Inserate im Detail")
+    ap.add_argument("--html-check", action="store_true", help="zeigt Seitenaufbau fuer Claude")
     ap.add_argument("--debug", default="", help="Link einer Anzeige: zeigt, wo die Merk-Zahl steht")
     args = ap.parse_args()
+    if args.html_check:
+        html_check(args)
+        return
     if args.debug:
         debug_anzeige(args.debug)
         return
