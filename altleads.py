@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""
+Einmal-Suche nach AELTEREN PS4-Inseraten auf Kleinanzeigen, die (meist nach
+Preissenkung) jetzt im Ankaufsbereich liegen. Filtert typische Fake-Inserate.
+
+Aufruf auf dem Server:
+    cd /root/ps4bot && python3 altleads.py
+
+Optionen (alle optional):
+    --seiten 25        wie viele Suchergebnis-Seiten (je ~25 Inserate)
+    --min-alter 7      Inserat muss mind. so viele Tage online sein
+    --nur-gesenkt      nur Inserate mit sichtbarer Preissenkung (durchgestrichener Preis)
+    --plz 10115 --umkreis 100   nur im Umkreis um eine PLZ (km)
+    --telegram         Ergebnis zusaetzlich an den gefilterten Telegram-Chat schicken
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta
+
+import requests
+
+BASE = "https://www.kleinanzeigen.de"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ---- Fake-Filter -----------------------------------------------------------
+MIN_KONTO_TAGE = 90        # Verkaeufer muss mind. so lange bei Kleinanzeigen sein
+MAX_BESUCHER = None        # z.B. 1500 -> Inserate mit mehr Aufrufen raus (None = aus)
+SCHLECHTE_WOERTER = [
+    "defekt", "bastler", "ersatzteil", "suche", "tausch", "kaufe", "ankauf",
+    "nur controller", "nur spiel", "gehäuse", "gehaeuse", "kaputt", "reparatur",
+    "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille",
+]
+WARN_WOERTER = [  # typische Betrugs-Texte -> Inserat raus
+    "nur versand", "nur paypal freunde", "whatsapp", "nur überweisung",
+    "nur ueberweisung", "bin im ausland", "kein abholen",
+]
+
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+S = requests.Session()
+S.headers.update({"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"})
+
+
+def lade_preisliste():
+    pfade = [os.path.join(HERE, "pricelist.json"), "/root/ps4bot/pricelist.json"]
+    for p in pfade:
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+    return {"console": {"PS4": 60, "PS4 Slim": 70, "PS4 Pro": 90},
+            "controller": {"schwarz": 19, "farbig": 25},
+            "game_flat_price": 3, "margin_threshold": 30}
+
+
+def lade_env():
+    env = dict(os.environ)
+    p = os.path.join(HERE, ".env")
+    if os.path.exists(p):
+        for zeile in open(p, encoding="utf-8"):
+            zeile = zeile.strip()
+            if zeile and not zeile.startswith("#") and "=" in zeile:
+                k, v = zeile.split("=", 1)
+                env.setdefault(k.strip().removeprefix("export ").strip(),
+                               v.strip().strip('"').strip("'"))
+    return env
+
+
+def hole(url, versuche=3):
+    for i in range(versuche):
+        try:
+            r = S.get(url, timeout=25)
+            if r.status_code == 200:
+                return r.text
+            if r.status_code in (403, 429):
+                print(f"  ! Kleinanzeigen blockt gerade ({r.status_code}), warte 30s ...")
+                time.sleep(30)
+                continue
+            return None
+        except requests.RequestException as e:
+            print("  ! Netzwerkfehler:", e)
+            time.sleep(5)
+    return None
+
+
+def text(html):
+    html = re.sub(r"<[^>]+>", " ", html or "")
+    return re.sub(r"\s+", " ", html).replace("&nbsp;", " ").replace("&amp;", "&").strip()
+
+
+def zahl(s):
+    m = re.search(r"(\d[\d.]*)", s or "")
+    return int(m.group(1).replace(".", "")) if m else None
+
+
+def datum(s):
+    """'Heute, 12:00' / 'Gestern, 09:12' / '05.11.2026' -> datetime"""
+    s = s or ""
+    if "Heute" in s:
+        return datetime.now()
+    if "Gestern" in s:
+        return datetime.now() - timedelta(days=1)
+    m = re.search(r"(\d{2})\.(\d{2})\.(\d{4})", s)
+    if m:
+        return datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return None
+
+
+def such_url(seite, args):
+    preis = f"preis:{args.min_preis}:{args.max_preis}"
+    teile = ["s-konsolen"]
+    if args.plz:
+        teile.append(args.plz)
+    if seite > 1:
+        teile.append(f"seite:{seite}")
+    teile.append(preis)
+    kat = "k0c279" + (f"r{args.umkreis}" if args.plz else "")
+    return f"{BASE}/{'/'.join(teile)}/ps4/{kat}"
+
+
+def parse_suche(html):
+    ads = []
+    for block in re.split(r'<article\s', html)[1:]:
+        block = block.split("</article>")[0]
+        m_id = re.search(r'data-adid="(\d+)"', block)
+        m_href = re.search(r'data-href="([^"]+)"', block) or re.search(r'href="(/s-anzeige/[^"]+)"', block)
+        if not m_id or not m_href:
+            continue
+        m_titel = re.search(r'<a[^>]*class="ellipsis"[^>]*>(.*?)</a>', block, re.S) \
+            or re.search(r"<h2[^>]*>(.*?)</h2>", block, re.S)
+        m_preis = re.search(r'price-shipping--price">(.*?)</p>', block, re.S)
+        m_alt = re.search(r'price-shipping--old-price">(.*?)</p>', block, re.S)
+        m_dat = re.search(r'aditem-main--top--right">(.*?)</div>', block, re.S)
+        m_ort = re.search(r'aditem-main--top--left">(.*?)</div>', block, re.S)
+        ads.append({
+            "id": m_id.group(1),
+            "url": BASE + m_href.group(1),
+            "titel": text(m_titel.group(1)) if m_titel else "",
+            "preis_text": text(m_preis.group(1)) if m_preis else "",
+            "preis": zahl(text(m_preis.group(1))) if m_preis else None,
+            "alter_preis": zahl(text(m_alt.group(1))) if m_alt else None,
+            "datum": datum(text(m_dat.group(1))) if m_dat else None,
+            "ort": text(m_ort.group(1)) if m_ort else "",
+            "gewerblich": "Gewerblich" in block,
+        })
+    return ads
+
+
+def parse_detail(html):
+    t = text(html)
+    m_aktiv = re.search(r"Aktiv seit (\d{2}\.\d{2}\.\d{4})", t)
+    m_extra = re.search(r'id="viewad-extra-info"(.*?)</div>\s*</div>', html, re.S)
+    m_beschr = re.search(r'id="viewad-description-text"[^>]*>(.*?)</p>', html, re.S)
+    return {
+        "aktiv_seit": datum(m_aktiv.group(1)) if m_aktiv else None,
+        "online_seit": datum(text(m_extra.group(1))) if m_extra else None,
+        "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
+        "zufriedenheit": ("TOP Zufriedenheit" in t) or ("Sehr freundlich" in t),
+        "verkauft": ("Reserviert" in t[:3000]) or ("Gelöscht" in t[:3000]),
+    }
+
+
+def besucher(ad_id):
+    try:
+        r = S.get(f"{BASE}/s-vac-inc-get.json", params={"adId": ad_id}, timeout=15)
+        return r.json().get("numVisits")
+    except Exception:
+        return None
+
+
+def schaetze_wert(titel, beschr, pl):
+    t = (titel + " " + beschr).lower()
+    if re.search(r"\bpro\b", t):
+        var = "PS4 Pro"
+    elif "slim" in t:
+        var = "PS4 Slim"
+    else:
+        var = "PS4"
+    wert = pl["console"][var]
+    m = re.search(r"(\d)\s*(x\s*)?controller", t)
+    ctrl = int(m.group(1)) if m else (2 if "2 controller" in t or "zwei controller" in t else 1)
+    ctrl = max(0, min(ctrl, 4))
+    if "ohne controller" in t:
+        ctrl = 0
+    wert += ctrl * pl["controller"]["schwarz"]
+    m = re.search(r"(\d{1,2})\s*spiele", t)
+    spiele = int(m.group(1)) if m else 0
+    wert += min(spiele, 15) * pl.get("game_flat_price", 3)
+    return var, ctrl, spiele, wert
+
+
+def telegram(env, text_):
+    tok = env.get("TELEGRAM_BOT_TOKEN") or env.get("TG_TOKEN")
+    chat = env.get("TELEGRAM_CHAT_ID_FILTERED") or env.get("TELEGRAM_CHAT_ID")
+    if not tok or not chat:
+        print("(Telegram nicht gesendet: Token/Chat in .env nicht gefunden)")
+        return
+    for i in range(0, len(text_), 3800):
+        requests.post(f"https://api.telegram.org/bot{tok}/sendMessage",
+                      data={"chat_id": chat, "text": text_[i:i + 3800],
+                            "disable_web_page_preview": True}, timeout=20)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seiten", type=int, default=25)
+    ap.add_argument("--min-alter", type=int, default=7)
+    ap.add_argument("--min-preis", type=int, default=25)
+    ap.add_argument("--max-preis", type=int, default=130)
+    ap.add_argument("--min-marge", type=int, default=None,
+                    help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
+    ap.add_argument("--nur-gesenkt", action="store_true")
+    ap.add_argument("--plz", default="")
+    ap.add_argument("--umkreis", type=int, default=100)
+    ap.add_argument("--telegram", action="store_true")
+    args = ap.parse_args()
+
+    pl = lade_preisliste()
+    min_marge = args.min_marge if args.min_marge is not None else 0
+    jetzt = datetime.now()
+
+    print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR, {args.seiten} Seiten ...")
+    kandidaten, gesehen = [], set()
+    for seite in range(1, args.seiten + 1):
+        html = hole(such_url(seite, args))
+        if not html:
+            print(f"  Seite {seite}: keine Antwort, stoppe.")
+            break
+        ads = parse_suche(html)
+        neu = [a for a in ads if a["id"] not in gesehen]
+        print(f"  Seite {seite}: {len(ads)} Inserate")
+        if not neu:
+            break
+        for a in neu:
+            gesehen.add(a["id"])
+            kandidaten.append(a)
+        time.sleep(1.5)
+
+    if not kandidaten:
+        print("\nKeine Inserate gelesen. Bitte die Ausgabe oben an Claude schicken.")
+        sys.exit(1)
+
+    vorab = []
+    raus = {"zu neu": 0, "Titel passt nicht": 0, "kein Preis": 0, "nicht gesenkt": 0}
+    for a in kandidaten:
+        tl = a["titel"].lower()
+        if any(w in tl for w in SCHLECHTE_WOERTER):
+            raus["Titel passt nicht"] += 1
+            continue
+        if not a["preis"]:
+            raus["kein Preis"] += 1
+            continue
+        if a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
+            raus["zu neu"] += 1
+            continue
+        if args.nur_gesenkt and not a["alter_preis"]:
+            raus["nicht gesenkt"] += 1
+            continue
+        vorab.append(a)
+    print(f"\n{len(kandidaten)} Inserate gelesen, {len(vorab)} kommen in die Detailpruefung "
+          f"(aussortiert: {raus})")
+
+    leads, fakes = [], []
+    for i, a in enumerate(vorab, 1):
+        html = hole(a["url"])
+        time.sleep(1.2)
+        if not html:
+            continue
+        d = parse_detail(html)
+        a.update(d)
+        a["besucher"] = besucher(a["id"])
+        var, ctrl, spiele, wert = schaetze_wert(a["titel"], d["beschreibung"], pl)
+        a.update(variante=var, controller=ctrl, spiele=spiele, wert=wert,
+                 marge=wert - a["preis"])
+        bes = d["beschreibung"].lower()
+
+        grund = None
+        if d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
+            grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
+        elif any(w in bes for w in WARN_WOERTER):
+            grund = "Betrugs-Text in Beschreibung"
+        elif any(w in bes for w in ("defekt", "bastler", "geht nicht an", "blinkt blau")):
+            grund = "Defekt laut Beschreibung"
+        elif MAX_BESUCHER and a["besucher"] and a["besucher"] > MAX_BESUCHER:
+            grund = f"sehr viele Aufrufe ({a['besucher']})"
+        elif a["online_seit"] and (jetzt - a["online_seit"]).days < args.min_alter:
+            grund = "zu neu"
+        if grund:
+            fakes.append((a, grund))
+        elif a["marge"] >= min_marge:
+            leads.append(a)
+        print(f"  [{i}/{len(vorab)}] {a['preis']} EUR  {a['titel'][:50]}  -> "
+              f"{grund or ('LEAD' if a['marge'] >= min_marge else 'zu teuer')}")
+
+    leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
+    zeilen = [f"ALTE PS4-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
+    for a in leads:
+        gesenkt = f" (vorher {a['alter_preis']} EUR)" if a["alter_preis"] else ""
+        seit = f"{a['online_seit']:%d.%m.}" if a.get("online_seit") else "?"
+        konto = f"{a['aktiv_seit']:%Y}" if a.get("aktiv_seit") else "?"
+        zeilen.append(
+            f"{a['preis']} EUR{gesenkt} | {a['variante']}, {a['controller']} Contr."
+            f"{', ' + str(a['spiele']) + ' Spiele' if a['spiele'] else ''} | Wert ~{a['wert']} | "
+            f"Marge ~{a['marge']}\n{a['titel'][:70]}\n{a['ort']} | online seit {seit} | "
+            f"Konto seit {konto} | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
+    ausgabe = "\n".join(zeilen)
+    print("\n" + "=" * 60 + "\n" + ausgabe)
+    print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
+    for a, g in fakes:
+        print(f"  - {a['preis']} EUR {a['titel'][:45]} -> {g}")
+
+    with open(os.path.join(HERE, "altleads.txt"), "w", encoding="utf-8") as f:
+        f.write(ausgabe)
+    if args.telegram and leads:
+        telegram(lade_env(), ausgabe)
+        print("\nAn Telegram geschickt.")
+
+
+if __name__ == "__main__":
+    main()
