@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---- Fake-Filter -----------------------------------------------------------
 MIN_KONTO_TAGE = 90        # Verkaeufer muss mind. so lange bei Kleinanzeigen sein
+MAX_GEMERKT = 10          # mehr als 10x gemerkt (Herz) -> Fake-Verdacht, raus
 MAX_BESUCHER = None        # z.B. 1500 -> Inserate mit mehr Aufrufen raus (None = aus)
 SCHLECHTE_WOERTER = [
     "defekt", "bastler", "ersatzteil", "suche", "tausch", "kaufe", "ankauf",
@@ -158,9 +159,33 @@ def parse_detail(html):
         "aktiv_seit": datum(m_aktiv.group(1)) if m_aktiv else None,
         "online_seit": datum(text(m_extra.group(1))) if m_extra else None,
         "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
+        "gemerkt": gemerkt(html),
         "zufriedenheit": ("TOP Zufriedenheit" in t) or ("Sehr freundlich" in t),
         "verkauft": ("Reserviert" in t[:3000]) or ("Gelöscht" in t[:3000]),
     }
+
+
+MERK_MUSTER = [
+    r'"(?:watchlistCount|watchListCount|numWatchers|watchersCount|watchCount|favoriteCount|favouriteCount|numFavorites|savedCount|bookmarkCount|merkCount)"\s*:\s*"?(\d+)',
+    r'data-(?:watchlist-count|watchers|favorite-count|count)="(\d+)"',
+    r'(\d+)\s*(?:x|mal|Mal)?\s*gemerkt',
+]
+
+
+def gemerkt(html):
+    for m in MERK_MUSTER:
+        r = re.search(m, html)
+        if r:
+            return int(r.group(1))
+    return None
+
+
+def debug_anzeige(url):
+    html = hole(url) or ""
+    print("Seite geladen:", len(html), "Zeichen. Gefundene Merk-Zahl:", gemerkt(html))
+    for w in ("watch", "merk", "favor", "heart", "herz", "bookmark", "numVisits"):
+        for m in list(re.finditer(w, html, re.I))[:4]:
+            print(f"[{w}]", html[max(0, m.start() - 120):m.end() + 120].replace("\n", " "))
 
 
 def besucher(ad_id):
@@ -216,7 +241,11 @@ def main():
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--debug", default="", help="Link einer Anzeige: zeigt, wo die Merk-Zahl steht")
     args = ap.parse_args()
+    if args.debug:
+        debug_anzeige(args.debug)
+        return
 
     pl = lade_preisliste()
     min_marge = args.min_marge if args.min_marge is not None else 0
@@ -280,6 +309,8 @@ def main():
         grund = None
         if d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
+        elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
+            grund = f"{d['gemerkt']}x gemerkt"
         elif any(w in bes for w in WARN_WOERTER):
             grund = "Betrugs-Text in Beschreibung"
         elif any(w in bes for w in ("defekt", "bastler", "geht nicht an", "blinkt blau")):
@@ -305,9 +336,12 @@ def main():
             f"{a['preis']} EUR{gesenkt} | {a['variante']}, {a['controller']} Contr."
             f"{', ' + str(a['spiele']) + ' Spiele' if a['spiele'] else ''} | Wert ~{a['wert']} | "
             f"Marge ~{a['marge']}\n{a['titel'][:70]}\n{a['ort']} | online seit {seit} | "
-            f"Konto seit {konto} | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
+            f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
+    if leads and all(a.get("gemerkt") is None for a in leads):
+        print("HINWEIS: Merk-Zahl (Herz) wurde nicht gefunden -> Filter >10x gemerkt war AUS. "
+              "Bitte 'python3 altleads.py --debug <Link>' ausfuehren und Ausgabe an Claude schicken.")
     print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
     for a, g in fakes:
         print(f"  - {a['preis']} EUR {a['titel'][:45]} -> {g}")
