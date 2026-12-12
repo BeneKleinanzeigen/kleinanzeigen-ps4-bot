@@ -36,6 +36,9 @@ SCHLECHTE_WOERTER = [
     "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille", "vr set", "vr-set",
     "playstation vr", "psvr", "ps vr", "kamera", "lenkrad", "headset", "ladestation",
 ]
+ZUBEHOER = ["controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
+            "kabel", "fernbedienung", "stand", "lüfter"]
+KONSOLE = ["konsole", "slim", " pro", "bundle", " mit ", "+", "&"]
 WARN_WOERTER = [  # typische Betrugs-Texte -> Inserat raus
     "nur versand", "nur paypal freunde", "whatsapp", "nur überweisung",
     "nur ueberweisung", "bin im ausland", "kein abholen",
@@ -117,7 +120,7 @@ def datum(s):
 SUCHBEGRIFFE = ["ps4", "playstation-4"]
 
 
-def preisbaender(lo, hi, schritt=15):
+def preisbaender(lo, hi, schritt=10):
     b, x = [], lo
     while x <= hi:
         b.append((x, min(x + schritt - 1, hi)))
@@ -180,6 +183,7 @@ def parse_suche(html):
             "datum_roh": text(m_dat.group(1))[:30] if m_dat else "(kein Datum gefunden)",
             "ort": text(m_ort.group(1)) if m_ort else "",
             "gewerblich": "Gewerblich" in block,
+            "direkt": "Direkt kaufen" in block,
         })
     return ads
 
@@ -203,7 +207,8 @@ def parse_detail(html):
     m_beschr = re.search(r'id="viewad-description-text"[^>]*>(.*?)</p>', html, re.S)
     return {
         "aktiv_seit": datum(m_aktiv.group(1)) if m_aktiv else None,
-        "online_seit": datum(text(m_extra.group(1))) if m_extra else None,
+        "online_seit": (datum(text(m_extra.group(1))) if m_extra else None)
+        or datum((re.search(r"icon-calendar[^>]*>\s*</i>\s*<span>([^<]+)</span>", html) or [None, ""])[1]),
         "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
         "gemerkt": gemerkt(html),
         "sicher": sicher_bezahlen(html),
@@ -348,7 +353,7 @@ def main():
 
     if args.test:
         SUCHBEGRIFFE[:] = ["ps4"]
-        args.seiten = 3
+        args.min_preis, args.max_preis = 60, 89
         print("PROBELAUF: nur ein kleiner Ausschnitt.")
     von, bis = tag(args.von), tag(args.bis, ende=True)
     if (args.von and not von) or (args.bis and not bis):
@@ -422,10 +427,14 @@ def main():
         sys.exit(1)
 
     vorab = []
-    raus = {"zu neu/ausserhalb Zeitraum": 0, "Titel passt nicht": 0, "kein Preis": 0, "nicht gesenkt": 0}
+    raus = {"zu neu/ausserhalb Zeitraum": 0, "Titel passt nicht": 0, "kein Preis": 0, "nicht gesenkt": 0,
+            "kein Sicher bezahlen": 0}
     for a in kandidaten:
         tl = a["titel"].lower()
         if any(w in tl for w in SCHLECHTE_WOERTER):
+            raus["Titel passt nicht"] += 1
+            continue
+        if any(w in tl for w in ZUBEHOER) and not any(w in tl for w in KONSOLE):
             raus["Titel passt nicht"] += 1
             continue
         if not a["preis"]:
@@ -437,6 +446,9 @@ def main():
                 continue
         elif a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
             raus["zu neu/ausserhalb Zeitraum"] += 1
+            continue
+        if not args.ohne_sicher and not a["direkt"]:
+            raus["kein Sicher bezahlen"] += 1
             continue
         if args.nur_gesenkt and not a["alter_preis"]:
             raus["nicht gesenkt"] += 1
@@ -452,6 +464,8 @@ def main():
         d = detail(a)
         if not d:
             continue
+        if not d.get("online_seit"):
+            d["online_seit"] = a["datum"]
         lerne(a, d)
         a.update(d)
         a["besucher"] = besucher(a["id"])
@@ -483,11 +497,6 @@ def main():
               f"{grund or ('LEAD' if a['marge'] >= min_marge else 'zu teuer')}")
 
     # Sicher bezahlen: nur filtern, wenn die Erkennung ueberhaupt irgendwo greift
-    sicher_erkannt = any(a.get("sicher") for a in vorab)
-    if sicher_erkannt and not args.ohne_sicher:
-        for a in [x for x in leads if not x.get("sicher")]:
-            leads.remove(a)
-            fakes.append((a, "kein Sicher bezahlen"))
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE PS4-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
     for a in leads:
@@ -501,15 +510,7 @@ def main():
             f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
-    if any("sicher" in a for a in vorab) and not sicher_erkannt:
-        print("HINWEIS: 'Sicher bezahlen' wurde bei keinem Inserat erkannt -> dieser Filter war AUS "
-              "(alle Leads trotzdem gezeigt). Bitte selbst im Inserat pruefen.")
-    if leads and all(a.get("gemerkt") is None for a in leads):
-        print("HINWEIS: Merk-Zahl (Herz) wurde nicht gefunden -> Filter >10x gemerkt war AUS. "
-              "Bitte selbst im Inserat pruefen.")
     print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
-    ohne = sum(1 for _, g in fakes if g == "kein Sicher bezahlen")
-    print(f"  davon ohne Sicher bezahlen: {ohne}")
     for a, g in fakes:
         if g in ("kein Sicher bezahlen", "ausserhalb Zeitraum"):
             continue
