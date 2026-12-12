@@ -33,7 +33,8 @@ MAX_BESUCHER = None        # z.B. 1500 -> Inserate mit mehr Aufrufen raus (None 
 SCHLECHTE_WOERTER = [
     "defekt", "bastler", "ersatzteil", "suche", "tausch", "kaufe", "ankauf",
     "nur controller", "nur spiel", "gehäuse", "gehaeuse", "kaputt", "reparatur",
-    "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille",
+    "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille", "vr set", "vr-set",
+    "playstation vr", "psvr", "ps vr", "kamera", "lenkrad", "headset", "ladestation",
 ]
 WARN_WOERTER = [  # typische Betrugs-Texte -> Inserat raus
     "nur versand", "nur paypal freunde", "whatsapp", "nur überweisung",
@@ -157,12 +158,17 @@ def parse_suche(html):
         m_href = re.search(r'data-href="([^"]+)"', block) or re.search(r'href="(/s-anzeige/[^"]+)"', block)
         if not m_id or not m_href:
             continue
-        m_titel = re.search(r'<a[^>]*class="ellipsis"[^>]*>(.*?)</a>', block, re.S) \
+        m_titel = re.search(r"<h3[^>]*>\s*<a[^>]*>(.*?)</a>", block, re.S) \
+            or re.search(r'<a[^>]*class="ellipsis"[^>]*>(.*?)</a>', block, re.S) \
             or re.search(r"<h2[^>]*>(.*?)</h2>", block, re.S)
-        m_preis = re.search(r'price-shipping--price">(.*?)</p>', block, re.S)
-        m_alt = re.search(r'price-shipping--old-price">(.*?)</p>', block, re.S)
-        m_dat = re.search(r'aditem-main--top--right">(.*?)</div>', block, re.S)
-        m_ort = re.search(r'aditem-main--top--left">(.*?)</div>', block, re.S)
+        m_preis = re.search(r'<p class="[^"]*font-strong[^"]*text-secondary[^"]*">(.*?)</p>', block, re.S) \
+            or re.search(r'price-shipping--price">(.*?)</p>', block, re.S)
+        m_alt = re.search(r'<p class="[^"]*line-through[^"]*">(.*?)</p>', block, re.S) \
+            or re.search(r'price-shipping--old-price">(.*?)</p>', block, re.S)
+        m_dat = re.search(r'aditem-main--top--right">(.*?)</div>', block, re.S) \
+            or re.search(r">\s*((?:Heute|Gestern)[^<]{0,10}|\d{2}\.\d{2}\.\d{4})\s*<", block)
+        m_ort = re.search(r'aditem-main--top--left">(.*?)</div>', block, re.S) \
+            or re.search(r"<span>\s*(\d{5}\s[^<]{2,60})</span>", block)
         ads.append({
             "id": m_id.group(1),
             "url": BASE + m_href.group(1),
@@ -176,6 +182,18 @@ def parse_suche(html):
             "gewerblich": "Gewerblich" in block,
         })
     return ads
+
+
+DETAIL_CACHE = {}
+
+
+def detail(a):
+    """Anzeige oeffnen (mit Zwischenspeicher, damit nichts doppelt geladen wird)"""
+    if a["id"] not in DETAIL_CACHE:
+        html = hole(a["url"])
+        time.sleep(2)
+        DETAIL_CACHE[a["id"]] = parse_detail(html) if html else None
+    return DETAIL_CACHE[a["id"]]
 
 
 def parse_detail(html):
@@ -243,7 +261,7 @@ def html_check(args):
     print("Marker:", {k: (k in html) for k in ("__NEXT_DATA__", "ld+json", "<article", "data-adid", "aditem")})
     teile = re.split(r"<article\s", html)
     if len(teile) > 1:
-        print("ERSTES INSERAT:", kompakt("<article " + teile[1].split("</article>")[0])[:2500])
+        print("ERSTES INSERAT (Ende):", kompakt("<article " + teile[1].split("</article>")[0])[2300:5000])
     m = re.search(r'data-href="(/s-anzeige/[^"]+)"', html) or re.search(r'href="(/s-anzeige/[^"]+)"', html)
     if not m:
         return
@@ -251,10 +269,13 @@ def html_check(args):
     d = hole(BASE + m.group(1)) or ""
     print("\n=== ANZEIGE ===", BASE + m.group(1), len(d), "Zeichen")
     t = kompakt(d)
-    for w in ("Aktiv seit", "viewad-extra-info", "viewad-price", "Sicher bezahlen", "Direkt kaufen",
-              "gemerkt", "watchlist", "Merken"):
-        i = t.find(w)
-        print(f"[{w}]", t[max(0, i - 150):i + 200] if i >= 0 else "-- nicht gefunden --")
+    for w in ("bezahl", "kaufen", "payment", "buyNow", "merk", "watch", "favorit", "viewad-cntr", "counter"):
+        treffer = [m.start() for m in re.finditer(w, t, re.I)
+                   if "mainnav" not in t[max(0, m.start() - 200):m.start()]][:3]
+        for i in treffer:
+            print(f"[{w}]", t[max(0, i - 120):i + 150])
+        if not treffer:
+            print(f"[{w}] -- nicht gefunden --")
 
 
 def besucher(ad_id):
@@ -353,6 +374,16 @@ def main():
     print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR "
           f"(in Preisstufen, je bis {args.seiten} Seiten) ...")
     kandidaten, gesehen = [], set()
+    # Anzeigen-Nummern steigen mit der Zeit. Merken: ab welcher Nummer ist es zu alt / zu neu
+    grenze = {"alt": 0, "neu": 10 ** 12}
+
+    def lerne(a, d):
+        if d and d.get("online_seit"):
+            if von and d["online_seit"] < von:
+                grenze["alt"] = max(grenze["alt"], int(a["id"]))
+            if bis and d["online_seit"] > bis:
+                grenze["neu"] = min(grenze["neu"], int(a["id"]))
+
     for begriff in SUCHBEGRIFFE:
         for lo, hi in preisbaender(args.min_preis, args.max_preis):
             gefunden = 0
@@ -367,11 +398,19 @@ def main():
                     kandidaten.append(a)
                 gefunden += len(neu)
                 time.sleep(2)
-                # Ergebnisse sind nach Datum sortiert: alles aelter als "von" -> naechste Preisstufe
-                if von and ads and all(a["datum"] and a["datum"] < von for a in ads):
-                    break
                 if len(ads) < 20 or not neu:
                     break
+                if von:
+                    # aelteste Anzeige der Seite pruefen: schon vor dem Zeitraum? -> naechste Preisstufe
+                    aelteste = min(ads, key=lambda a: int(a["id"]))
+                    if int(aelteste["id"]) <= grenze["alt"]:
+                        break
+                    if aelteste["datum"] is None:
+                        lerne(aelteste, detail(aelteste))
+                        if int(aelteste["id"]) <= grenze["alt"]:
+                            break
+                    elif aelteste["datum"] < von:
+                        break
             print(f"  '{begriff}' {lo}-{hi} EUR: {gefunden} neue Inserate (gesamt {len(kandidaten)})")
 
     if args.test:
@@ -393,7 +432,7 @@ def main():
             raus["kein Preis"] += 1
             continue
         if von or bis:
-            if not im_zeitraum(a["datum"]):
+            if int(a["id"]) <= grenze["alt"] or int(a["id"]) >= grenze["neu"] or not im_zeitraum(a["datum"]):
                 raus["zu neu/ausserhalb Zeitraum"] += 1
                 continue
         elif a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
@@ -410,11 +449,10 @@ def main():
         vorab = vorab[:15]
     leads, fakes = [], []
     for i, a in enumerate(vorab, 1):
-        html = hole(a["url"])
-        time.sleep(2)
-        if not html:
+        d = detail(a)
+        if not d:
             continue
-        d = parse_detail(html)
+        lerne(a, d)
         a.update(d)
         a["besucher"] = besucher(a["id"])
         var, ctrl, spiele, wert = schaetze_wert(a["titel"], d["beschreibung"], pl)
@@ -423,9 +461,7 @@ def main():
         bes = d["beschreibung"].lower()
 
         grund = None
-        if not d["sicher"] and not args.ohne_sicher:
-            grund = "kein Sicher bezahlen"
-        elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
+        if d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
             grund = f"{d['gemerkt']}x gemerkt"
@@ -446,6 +482,12 @@ def main():
         print(f"  [{i}/{len(vorab)}] {a['preis']} EUR  {a['titel'][:50]}  -> "
               f"{grund or ('LEAD' if a['marge'] >= min_marge else 'zu teuer')}")
 
+    # Sicher bezahlen: nur filtern, wenn die Erkennung ueberhaupt irgendwo greift
+    sicher_erkannt = any(a.get("sicher") for a in vorab)
+    if sicher_erkannt and not args.ohne_sicher:
+        for a in [x for x in leads if not x.get("sicher")]:
+            leads.remove(a)
+            fakes.append((a, "kein Sicher bezahlen"))
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE PS4-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
     for a in leads:
@@ -459,14 +501,12 @@ def main():
             f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
-    geprueft = [a for a in vorab if "sicher" in a]
-    if geprueft and not any(a["sicher"] for a in geprueft):
-        print("HINWEIS: Bei KEINEM Inserat wurde 'Sicher bezahlen' erkannt - die Erkennung passt "
-              "vermutlich nicht. Bitte 'python3 altleads.py --debug <Link mit Sicher bezahlen>' "
-              "ausfuehren und Ausgabe an Claude schicken.")
+    if any("sicher" in a for a in vorab) and not sicher_erkannt:
+        print("HINWEIS: 'Sicher bezahlen' wurde bei keinem Inserat erkannt -> dieser Filter war AUS "
+              "(alle Leads trotzdem gezeigt). Bitte selbst im Inserat pruefen.")
     if leads and all(a.get("gemerkt") is None for a in leads):
         print("HINWEIS: Merk-Zahl (Herz) wurde nicht gefunden -> Filter >10x gemerkt war AUS. "
-              "Bitte 'python3 altleads.py --debug <Link>' ausfuehren und Ausgabe an Claude schicken.")
+              "Bitte selbst im Inserat pruefen.")
     print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
     ohne = sum(1 for _, g in fakes if g == "kein Sicher bezahlen")
     print(f"  davon ohne Sicher bezahlen: {ohne}")
