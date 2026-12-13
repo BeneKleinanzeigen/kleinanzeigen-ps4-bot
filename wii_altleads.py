@@ -213,6 +213,8 @@ CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
   auf dem Foto wirklich zu erkennen ist!
 - wiimote_motionplus: Original mit Aufschrift "Wii MotionPlus" unten (Wii Remote Plus) bzw. Original
   mit aufgestecktem MotionPlus-Adapter, Wii-Logo erkennbar.
+  Farbige Remotes (rot, schwarz, blau, pink ...) sind NICHT automatisch Nachbauten: Nintendo hat
+  viele Farben gebaut. Entscheidend ist nur das Wii-Logo bzw. die Aufschrift "Wii MotionPlus".
 - wiimote_special: Original-Sondermodell mit Wii-Logo (Mario-rot mit Muster, Zelda-gold, Luigi, Pikachu ...).
 - wiimote_ohne_logo: jede Wii-Fernbedienung, bei der das Wii-Logo NICHT zu sehen ist (Nachbau,
   verdeckt, zu unscharf, zu weit weg). Im Zweifel IMMER hierhin.
@@ -273,17 +275,38 @@ def bildtyp(daten):
     return None
 
 
+def jpeg_groesse(d):
+    """Breite x Hoehe aus einem JPEG lesen (nur zur Info)."""
+    i = 2
+    while i < len(d) - 9:
+        if d[i] != 0xFF:
+            return None
+        m, laenge = d[i + 1], int.from_bytes(d[i + 2:i + 4], "big")
+        if m in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(d[i + 7:i + 9], "big"), int.from_bytes(d[i + 5:i + 7], "big")
+        i += 2 + laenge
+    return None
+
+
+GROESSEN = []
+
+
 def bild_b64(url):
-    try:
-        r = A.S.get(url, timeout=20)
-        if r.status_code != 200 or len(r.content) < 2000:
-            return None
-        typ = bildtyp(r.content)
-        if not typ:
-            return None
-        return {"type": "base64", "media_type": typ, "data": base64.b64encode(r.content).decode()}
-    except Exception:
-        return None
+    """Moeglichst grosses Bild laden ($_57 = gross), sonst die normale Groesse."""
+    for u in ([url.replace("$_59", "$_57")] if "$_59" in url else []) + [url]:
+        try:
+            r = A.S.get(u, timeout=20)
+            if r.status_code != 200 or len(r.content) < 2000 or len(r.content) > 4_800_000:
+                continue
+            typ = bildtyp(r.content)
+            if not typ:
+                continue
+            g = jpeg_groesse(r.content) if typ == "image/jpeg" else None
+            GROESSEN.append(f"{g[0]}x{g[1]}" if g else "?")
+            return {"type": "base64", "media_type": typ, "data": base64.b64encode(r.content).decode()}
+        except Exception:
+            continue
+    return None
 
 
 def frage(modell, bilder, key):
@@ -359,21 +382,17 @@ def bewerte(j):
     teile = []
     if extra_pads:
         teile.append(f"{extra_pads}x extra Gamepad")
-    anzahl = {}
-    for feld, preis in CTRL_PREIS.items():
-        n = max(_z(f.get(feld)) for f in echte)       # Maximum auf EINEM Foto
-        if stock:
-            n = 0 if feld != "wiimote_ohne_logo" else min(n, 1)
-        if n:
-            anzahl[feld] = n
-            wert += n * preis
-            teile.append(f"{n}x {KURZ.get(feld, feld)}")
-    spiele = []
-    for f in echte:
-        for s in (f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or []):
-            if s in SPIEL_PREIS and s not in spiele:
-                spiele.append(s)
-    if "Wii Sports + Resort" in spiele:
+    anzahl = zaehle_gruppen(echte)
+    if stock:
+        anzahl = {"wiimote_ohne_logo": 1} if anzahl else {}
+    for feld, n in anzahl.items():
+        wert += n * CTRL_PREIS[feld]
+        teile.append(f"{n}x {KURZ.get(feld, feld)}")
+    spiele = []   # Name je Foto zaehlen, Maximum ueber die Fotos (2 Lenkraeder = 2)
+    for name in SPIEL_PREIS:
+        n = max(((f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or [])).count(name) for f in echte)
+        spiele += [name] * min(n, 6)
+    if "Wii Sports + Resort" in spiele:   # Kombi-Disc: Einzeltitel sind dieselbe Disc
         spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")]
     elif "Wii Sports" in spiele and "Wii Sports Resort" in spiele:
         spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")] + ["Wii Sports + Resort"]
@@ -394,6 +413,31 @@ GRUPPEN = [  # (Original-Sorten billigste zuerst, Nachbau-Sorte)
     (["wiiu_pro"], "wiiu_pro_nachbau"),
     (["classic_klein", "classic_gross"], None),
 ]
+
+
+def zaehle_gruppen(fotos):
+    """Dieselbe Remote ist oft auf mehreren Fotos, mal mit sichtbarem Logo, mal ohne.
+    Gesamtzahl je Gruppe = hoechste Stueckzahl auf EINEM Foto (alle Sorten zusammen).
+    Original nur so viele, wie auf irgendeinem Foto als Original belegt (bester Beweis).
+    Der Rest der Gesamtzahl ist Noname."""
+    anzahl = {}
+    for originale, nachbau in GRUPPEN:
+        felder = originale + ([nachbau] if nachbau else [])
+        gesamt = max([sum(_z(f.get(k)) for k in felder) for f in fotos] or [0])
+        orig = {k: max([_z(f.get(k)) for f in fotos] or [0]) for k in originale}
+        # mehr Originale als Gesamt? -> billigste Sorte zuerst streichen
+        for k in originale:
+            zuviel = sum(orig.values()) - gesamt
+            if zuviel <= 0:
+                break
+            orig[k] -= min(orig[k], zuviel)
+        for k, n in orig.items():
+            if n:
+                anzahl[k] = n
+        rest = gesamt - sum(orig.values())
+        if nachbau and rest > 0:
+            anzahl[nachbau] = rest
+    return anzahl
 
 
 def kombiniere(schnell, genau):
@@ -614,7 +658,9 @@ def einzel_test(ziel, env, min_marge=None):
         print("  ", u)
     REFERENZ[:] = referenz_bloecke()
     print(f"{(len(REFERENZ) - 2) // 2 if REFERENZ else 0} Referenzbilder")
+    GROESSEN.clear()
     bilder = [b for b in (bild_b64(u) for u in urls) if b]
+    print(f"Fotos geladen: {len(bilder)} (Groesse: {', '.join(GROESSEN)})")
     erg = []
     for modell in (MODELL_SCHNELL, MODELL_GENAU):
         j, info = frage(modell, bilder, key)
