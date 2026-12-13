@@ -260,14 +260,27 @@ def bild_urls(html):
     return urls[:MAX_BILDER]
 
 
+def bildtyp(daten):
+    """Echtes Bildformat an den ersten Bytes erkennen (Dateiendung/Header luegen manchmal)."""
+    if daten[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if daten[:4] == b"RIFF" and daten[8:12] == b"WEBP":
+        return "image/webp"
+    if daten[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if daten[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return None
+
+
 def bild_b64(url):
     try:
         r = A.S.get(url, timeout=20)
         if r.status_code != 200 or len(r.content) < 2000:
             return None
-        typ = r.headers.get("Content-Type", "image/jpeg").split(";")[0]
-        if typ not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
-            typ = "image/jpeg"
+        typ = bildtyp(r.content)
+        if not typ:
+            return None
         return {"type": "base64", "media_type": typ, "data": base64.b64encode(r.content).decode()}
     except Exception:
         return None
@@ -445,7 +458,7 @@ def pruefe(urls, preis, min_marge, key):
 REF_ORDNER = os.path.join(A.HERE, "wii_referenz")
 WIKI_TITEL = {
     "Mario Kart": ["Mario Kart Wii"],
-    "Mario Bros": ["New Super Mario Bros. Wii"],
+    "Mario Bros": ["New Super Mario Bros. Wii", "de:New Super Mario Bros. Wii"],
     "Wii Sports": ["Wii Sports"],
     "Wii Sports Resort": ["Wii Sports Resort"],
     "Wii Fit + Board": ["Wii Fit", "Wii Fit Plus", "Wii Balance Board"],
@@ -457,11 +470,11 @@ WIKI_TITEL = {
     "Mario Party 9": ["Mario Party 9"],
     "Animal Crossing": ["Animal Crossing: City Folk"],
     "Olympische Spiele": ["Mario & Sonic at the Olympic Games", "Mario & Sonic at the Olympic Winter Games",
-                          "Mario & Sonic at the London 2012 Olympic Games"],
+                          "Mario & Sonic bei den Olympischen Spielen: London 2012"],
     "Donkey Kong": ["Donkey Kong Country Returns"],
     "Zelda": ["The Legend of Zelda: Twilight Princess", "The Legend of Zelda: Skyward Sword"],
-    "Just Dance": ["Just Dance (video game)", "Just Dance 2"],
-    "Zumba": ["Zumba Fitness"],
+    "Just Dance": ["Just Dance 3", "Just Dance 2"],
+    "Zumba": ["Zumba Fitness", "Zumba Fitness 2", "de:Zumba Fitness"],
 }
 
 
@@ -479,8 +492,11 @@ def referenz_laden():
             for versuch in range(4):
                 try:
                     # pilicense=any: Spiel-Cover sind "nicht frei" und fehlen sonst
-                    r = A.requests.get("https://en.wikipedia.org/w/api.php", headers=ua, timeout=20, params={
-                        "action": "query", "titles": titel, "prop": "pageimages", "piprop": "thumbnail",
+                    sprache, t = ("de", titel[3:]) if titel.startswith("de:") else ("en", titel)
+                    if titel == "Mario & Sonic bei den Olympischen Spielen: London 2012":
+                        sprache = "de"
+                    r = A.requests.get(f"https://{sprache}.wikipedia.org/w/api.php", headers=ua, timeout=20, params={
+                        "action": "query", "titles": t, "prop": "pageimages", "piprop": "thumbnail",
                         "pithumbsize": 400, "pilicense": "any", "format": "json", "redirects": 1})
                     if r.status_code != 200 or not r.text.lstrip().startswith("{"):
                         A.time.sleep(20 * (versuch + 1))   # Wikipedia bremst -> warten
@@ -493,7 +509,7 @@ def referenz_laden():
             if bild:
                 A.time.sleep(2)
                 b = A.requests.get(bild, headers=ua, timeout=20)
-                if b.status_code == 200 and len(b.content) > 2000:
+                if b.status_code == 200 and len(b.content) > 2000 and bildtyp(b.content):
                     with open(ziel, "wb") as f:
                         f.write(b.content)
                     print(f"  + {name}: {titel}")
@@ -515,11 +531,10 @@ def referenz_bloecke():
     for datei in sorted(os.listdir(REF_ORDNER)):
         if not datei.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
             continue
-        typ = "image/png" if datei.lower().endswith(".png") else \
-            "image/webp" if datei.lower().endswith(".webp") else "image/jpeg"
         with open(os.path.join(REF_ORDNER, datei), "rb") as f:
             daten = f.read()
-        if len(daten) > 3_500_000:
+        typ = bildtyp(daten)
+        if not typ or len(daten) > 3_500_000:
             continue
         name = datei.rsplit(".", 1)[0].split("__")[0]
         bloecke += [{"type": "text", "text": f"Referenz: {name}"},
@@ -591,8 +606,12 @@ def einzel_test(ziel, env, min_marge=None):
     abholung = nur_abholung(html)
     mm = min_marge if min_marge is not None else mindest_marge(preis, abholung)
     urls = bild_urls(html)
+    alle = set(re.findall(r"https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+", html))
+    print(f"(Bild-Links auf der ganzen Seite: {len(alle)}, davon in der Galerie: {len(urls)})")
     print(f"Titel: {titel} | Preis: {preis} EUR | {'Nur Abholung | ' if abholung else ''}Mindestmarge {mm} EUR")
     print(f"(Titel und Text gehen NICHT an die KI, nur die Fotos.) {len(urls)} Fotos")
+    for u in urls:
+        print("  ", u)
     REFERENZ[:] = referenz_bloecke()
     print(f"{(len(REFERENZ) - 2) // 2 if REFERENZ else 0} Referenzbilder")
     bilder = [b for b in (bild_b64(u) for u in urls) if b]
