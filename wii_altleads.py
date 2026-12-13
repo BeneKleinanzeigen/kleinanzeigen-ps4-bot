@@ -214,8 +214,9 @@ CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
 - wiimote_motionplus: NUR die Original Wii Remote Plus (MotionPlus eingebaut): unter dem "Wii"-Logo ein
   kleiner BOGEN bzw. die Aufschrift "MotionPlus", Remote normal lang.
   Eine normale Remote mit AUFGESTECKTEM MotionPlus-Adapter (sichtbare Verlaengerung unten am Ende)
-  ist KEINE Remote Plus: zaehle sie als wiimote_original UND trage den Adapter als
-  "MotionPlus Adapter" in zubehoer_liste ein.
+  ist KEINE Remote Plus: zaehle sie als wiimote_original und zaehle den Adapter im Feld
+  motionplus_adapter_gesteckt. Schau bei JEDER Remote nach, ob unten ein Adapter steckt
+  (Remote wirkt deutlich laenger, Absatz/Naht kurz vor dem Ende, oft mit eigener Huelle).
   Farbe allein sagt nichts (Nintendo hat auch schwarze, rote, blaue, pinke Remotes gebaut).
   ACHTUNG Nachbauten: Viele Noname-Remotes haben einen grossen Aufdruck "Motion Plus" / "MotionPlus"
   (oft vorne oder an der Seite, eigene Schrift, manchmal bunt), aber KEIN echtes kleines Wii-Logo
@@ -237,7 +238,8 @@ Alle anderen Wii/Wii-U-Spiele (oder unlesbare Spiele) nur ZAEHLEN in spiele_sons
 Leere Huellen ohne Disc, Anleitungen, Spiele anderer Konsolen: nicht zaehlen.
 
 ZUBEHOER (zubehoer_liste, genaue Namen): Lenkrad (je Stueck), Mikrofon, Matte, Skateboard,
-HDMI Adapter, MotionPlus Adapter (lose ODER auf eine Remote gesteckt, je Stueck).
+HDMI Adapter, MotionPlus Adapter (nur LOSE Adapter hier, je Stueck; aufgesteckte zaehlen im Feld
+motionplus_adapter_gesteckt).
 Balance Board (das weisse Board selbst): je Board 1x "Balance Board" in zubehoer_liste.
 Die Spiele "Wii Fit" und "Wii Fit Plus" sind normale sonstige Spiele (spiele_sonstige), nicht das Board.
 
@@ -248,7 +250,7 @@ Antworte NUR mit diesem JSON, ohne Text davor oder danach:
 {{"fotos": [{{"nr": 1, "zeigt": "kurz, deutsch", "echtes_foto": true, "konsole": "wii",
    "wiimote_original": 0, "wiimote_motionplus": 0, "wiimote_special": 0, "wiimote_ohne_logo": 0,
    "nunchuk_original": 0, "nunchuk_nachbau": 0, "classic_klein": 0, "classic_gross": 0,
-   "wiiu_pro": 0, "wiiu_pro_nachbau": 0, "gamepad": 0,
+   "wiiu_pro": 0, "wiiu_pro_nachbau": 0, "gamepad": 0, "motionplus_adapter_gesteckt": 0,
    "spiele_liste": ["Mario Kart"], "spiele_sonstige": 0, "zubehoer_liste": [],
    "logo_beleg": "wo das Wii-Logo zu sehen ist"}}],
  "defekt_verdacht": false, "nur_teile": false, "kurz": "Gesamteindruck, max 15 Woerter, deutsch"}}"""
@@ -456,8 +458,12 @@ def bewerte(j):
         teile.append(f"{n}x {KURZ.get(feld, feld)}")
     spiele = []   # Name je Foto zaehlen, Maximum ueber die Fotos (2 Lenkraeder = 2)
     for name in SPIEL_PREIS:
-        n = max(((f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or [])).count(name) for f in echte)
-        spiele += [name] * min(n, 6)
+        def stueck(f):
+            n = ((f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or [])).count(name)
+            if name == "MotionPlus Adapter":   # lose + auf Remotes gesteckt
+                n += _z(f.get("motionplus_adapter_gesteckt"))
+            return n
+        spiele += [name] * min(max(stueck(f) for f in echte), 6)
     if "Wii Sports + Resort" in spiele:   # Kombi-Disc: Einzeltitel sind dieselbe Disc
         spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")]
     if "Zumba + Guertel" in spiele and "Zumba" in spiele:
