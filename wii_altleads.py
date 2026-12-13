@@ -412,6 +412,7 @@ def main():
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--nur-neue", action="store_true", help="schon gemeldete Leads nicht nochmal melden")
     ap.add_argument("--ohne-sicher", action="store_true")
     ap.add_argument("--von", default="")
     ap.add_argument("--bis", default="")
@@ -600,6 +601,8 @@ def main():
                   f"Spiele: {', '.join(a['spiele'] + a['unbekannt']) or '-'} | Wert ~{a['wert']:g} | "
                   f"Sicherheit {a['sicherheit']}")
 
+    if args.nur_neue:
+        leads = A.nur_neue(leads, "gemeldet_wii.json")
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE WII-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
     for a in leads:

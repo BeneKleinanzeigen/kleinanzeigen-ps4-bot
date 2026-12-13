@@ -454,6 +454,23 @@ def telegram(env, text_):
                             "disable_web_page_preview": True}, timeout=20)
 
 
+def nur_neue(leads, name):
+    """Schon gemeldete Leads weglassen, ausser der Preis ist seitdem weiter gesunken."""
+    datei = os.path.join(HERE, name)
+    try:
+        alt = json.load(open(datei, encoding="utf-8"))
+    except Exception:
+        alt = {}
+    neu = [a for a in leads if a["id"] not in alt or a["preis"] < alt[a["id"]]]
+    for a in neu:
+        alt[a["id"]] = a["preis"]
+    tmp = datei + ".tmp"
+    json.dump(alt, open(tmp, "w", encoding="utf-8"))
+    os.replace(tmp, datei)
+    print(f"Nur neue: {len(neu)} von {len(leads)} Leads waren noch nicht gemeldet (oder sind billiger geworden).")
+    return neu
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seiten", type=int, default=50)
@@ -466,6 +483,7 @@ def main():
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
+    ap.add_argument("--nur-neue", action="store_true", help="schon gemeldete Leads nicht nochmal melden")
     ap.add_argument("--ohne-sicher", action="store_true", help="auch Inserate ohne Sicher bezahlen")
     ap.add_argument("--von", default="", help="Inseratdatum ab, z.B. 30.11.")
     ap.add_argument("--bis", default="", help="Inseratdatum bis, z.B. 06.12.")
@@ -670,6 +688,8 @@ def main():
             print(f"     LEAD: {a['variante']}, {a['controller']} Contr., {a['spiele']} Spiele, Wert {a['wert']}, "
                   f"Marge {a['marge']} | {a['url']}\n     Fotos: {a.get('foto_info', '')}", flush=True)
 
+    if args.nur_neue:
+        leads = nur_neue(leads, "gemeldet_ps4.json")
     # Sicher bezahlen: nur filtern, wenn die Erkennung ueberhaupt irgendwo greift
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE PS4-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
