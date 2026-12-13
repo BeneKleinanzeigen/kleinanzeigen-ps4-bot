@@ -311,7 +311,7 @@ def controller_anzahl(t, anzahl_feld):
     if anzahl_feld is not None:
         n = anzahl_feld
     else:
-        m = re.search(r"(\d|ein|einem|einen|eins|zwei|drei|vier)\s*(x\s*)?(original\w*\s+|sony\s+|ps4\s+|"
+        m = re.search(r"(?<![a-z\d])(\d|ein|einem|einen|eins|zwei|drei|vier)\s*(x\s*)?(original\w*\s+|sony\s+|ps4\s+|"
                       r"dualshock\s*4?\s+|wireless\s+)*(controller|dualshock|gamepad|kontroller)", t)
         if m:
             n = int(m.group(1)) if m.group(1).isdigit() else ZAHLWORT[m.group(1)]
@@ -328,15 +328,13 @@ def schaetze_wert(titel, beschr, pl, anzahl_feld=None):
     t = (titel + " " + beschr).lower()
     tl, bl = titel.lower(), beschr.lower()
     pro_re = r"(ps4|playstation\s*4)\s*pro\b"
-    # Variante zuerst aus dem Titel, nur wenn dort nichts steht aus der Beschreibung
+    # Pro nur, wenn es im Titel steht (Beschreibungen erwaehnen oft 'auch fuer PS4 Pro')
     if re.search(pro_re, tl):
         var = "PS4 Pro"
     elif "slim" in tl:
         var = "PS4 Slim"
     elif re.search(r"\b(normal|fat|phat|original|cuh-1[01]\d\d)\b", tl):
         var = "PS4"
-    elif re.search(pro_re, bl) and not re.search(r"(kein|nicht)\w*\s+(eine\s+)?" + pro_re, bl):
-        var = "PS4 Pro"
     elif "slim" in bl and not re.search(r"(kein|nicht)\w*\s+(eine\s+)?(ps4\s+)?slim", bl):
         var = "PS4 Slim"
     else:
