@@ -412,7 +412,7 @@ def main():
     ap.add_argument("--min-preis", type=int, default=25)
     ap.add_argument("--max-preis", type=int, default=170)
     ap.add_argument("--min-marge", type=int, default=None,
-                    help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
+                    help="Standard: margin_threshold aus pricelist.json (meist 30)")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
@@ -459,7 +459,9 @@ def main():
     print(f"Rechne mit: Fat {pl['console']['PS4']} EUR, Slim {pl['console']['PS4 Slim']} EUR, "
           f"Pro {pl['console']['PS4 Pro']} EUR, Controller {pl['controller']['schwarz']} EUR, "
           f"Spiel {pl.get('game_flat_price', 3)} EUR")
-    min_marge = args.min_marge if args.min_marge is not None else 0
+    # Mindestmarge wie beim Live-Bot (margin_threshold aus pricelist.json, Standard 30)
+    min_marge = args.min_marge if args.min_marge is not None else int(pl.get("margin_threshold", 30))
+    print(f"Mindestmarge: {min_marge} EUR")
     jetzt = datetime.now()
 
     print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR "
