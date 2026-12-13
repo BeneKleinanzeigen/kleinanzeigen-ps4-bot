@@ -466,31 +466,45 @@ WIKI_TITEL = {
 
 
 def referenz_laden():
-    """Laedt Cover-Bilder von Wikipedia in den Ordner wii_referenz/ (einmalig)."""
+    """Laedt Cover-Bilder von Wikipedia in den Ordner wii_referenz/ (einmalig, vorhandene bleiben)."""
     os.makedirs(REF_ORDNER, exist_ok=True)
-    ua = {"User-Agent": "WiiReferenzLader/1.0 (private use)"}
+    ua = {"User-Agent": "WiiReferenzLader/1.1 (private Nutzung; einmaliger Download weniger Cover)"}
+    fehlt = 0
     for name, titel_liste in WIKI_TITEL.items():
         for nr, titel in enumerate(titel_liste, 1):
             ziel = os.path.join(REF_ORDNER, f"{name}__cover{nr}.jpg")
             if os.path.exists(ziel):
                 continue
-            try:
-                r = A.requests.get("https://en.wikipedia.org/w/api.php", headers=ua, timeout=20, params={
-                    "action": "query", "titles": titel, "prop": "pageimages", "piprop": "thumbnail",
-                    "pithumbsize": 400, "format": "json", "redirects": 1})
-                seiten = r.json()["query"]["pages"].values()
-                bild = next((p["thumbnail"]["source"] for p in seiten if "thumbnail" in p), None)
-                if not bild:
-                    print(f"  - kein Bild fuer {titel}")
-                    continue
+            bild = None
+            for versuch in range(4):
+                try:
+                    # pilicense=any: Spiel-Cover sind "nicht frei" und fehlen sonst
+                    r = A.requests.get("https://en.wikipedia.org/w/api.php", headers=ua, timeout=20, params={
+                        "action": "query", "titles": titel, "prop": "pageimages", "piprop": "thumbnail",
+                        "pithumbsize": 400, "pilicense": "any", "format": "json", "redirects": 1})
+                    if r.status_code != 200 or not r.text.lstrip().startswith("{"):
+                        A.time.sleep(20 * (versuch + 1))   # Wikipedia bremst -> warten
+                        continue
+                    seiten = r.json()["query"]["pages"].values()
+                    bild = next((p["thumbnail"]["source"] for p in seiten if "thumbnail" in p), "")
+                    break
+                except Exception:
+                    A.time.sleep(10)
+            if bild:
+                A.time.sleep(2)
                 b = A.requests.get(bild, headers=ua, timeout=20)
-                with open(ziel, "wb") as f:
-                    f.write(b.content)
-                print(f"  + {name}: {titel}")
-            except Exception as e:
-                print(f"  ! {titel}: {e}")
-            A.time.sleep(1)
-    print(f"Fertig. Bilder liegen in {REF_ORDNER}")
+                if b.status_code == 200 and len(b.content) > 2000:
+                    with open(ziel, "wb") as f:
+                        f.write(b.content)
+                    print(f"  + {name}: {titel}")
+                else:
+                    bild = None
+            if not bild:
+                fehlt += 1
+                print(f"  - kein Bild fuer {titel}")
+            A.time.sleep(3)
+    da = len([d for d in os.listdir(REF_ORDNER) if not d.startswith(".")])
+    print(f"Fertig: {da} Bilder in {REF_ORDNER}" + (f", {fehlt} fehlen (einfach nochmal starten)" if fehlt else ""))
 
 
 def referenz_bloecke():
