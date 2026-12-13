@@ -156,8 +156,8 @@ def _n(x, mx):
         return 0
 
 
-NACHBAU_TEXT = re.compile(r"scuf+|no[\s-]?name|nachbau|drittanbieter|nicht original|kein original|"
-                          r"\bnacon\b|\bpower\s?a\b|\bbigben\b|\bhori\b|kompatibel")
+# Nur der TITEL zaehlt hier (Beschreibungen enthalten oft "kompatibel" o.ae. fuer Zubehoer)
+NACHBAU_TEXT = re.compile(r"scuf+|no[\s-]?name|nachbau|drittanbieter|nicht original|\bnacon\b")
 
 
 def bewerte(j, titel, pl, beschreibung=""):
@@ -199,8 +199,8 @@ def bewerte(j, titel, pl, beschreibung=""):
     spiele = max(_n(f.get("spiele"), 20) for f in echte)
     if stock or len(set(ps4)) > 1:
         schwarz, farbig, spiele = min(schwarz + farbig, 1), 0, 0
-    # Steht im Text, dass ein Controller kein Original ist, einen Controller abziehen
-    if NACHBAU_TEXT.search(f"{titel} {beschreibung}".lower()):
+    # Steht im Titel, dass ein Controller kein Original ist, einen Controller abziehen
+    if NACHBAU_TEXT.search((titel or "").lower()):
         if farbig:
             farbig -= 1
         elif schwarz:
