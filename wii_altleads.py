@@ -394,7 +394,7 @@ def referenz_bloecke():
 REFERENZ = []
 
 
-SONSTIGES_SPIEL = 0.0   # Spiele, die nicht auf Benes Liste stehen (noch offen)
+SONSTIGES_SPIEL = 1.0   # Spiele, die nicht auf Benes Liste stehen (Bene, 13.12.)
 KURZ = {"wiimote": "Wiimote", "wiimote_motionplus": "Wiimote MotionPlus", "wiimote_special_edition":
         "Wiimote Special", "wiimote_noname": "Wiimote Noname", "classic_klein": "Classic klein",
         "classic_gross": "Classic gross", "wiiu_pro": "Wii U Pro", "wiiu_pro_noname": "Wii U Pro Noname",
