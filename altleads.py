@@ -38,7 +38,7 @@ SCHLECHTE_WOERTER = [
     "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille", "vr set", "vr-set",
     "playstation vr", "psvr", "ps vr", "kamera", "lenkrad", "headset", "ladestation",
 ]
-ZUBEHOER = ["controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
+ZUBEHOER = ["steuerpult", "gehäuse", "gehaeuse", "abdeckung", "faceplate", "cover", "controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
             "kabel", "fernbedienung", "stand", "lüfter"]
 KONSOLE = ["konsole", "slim", "ps4 pro", "playstation 4 pro", "bundle"]
 KONSOLE_PFLICHT = re.compile(r"ps\s?4|playstation\s?4|playstation|konsole")
@@ -281,18 +281,24 @@ Zaehle nichts doppelt, wenn derselbe Gegenstand auf mehreren Fotos ist.
 Titel: {titel}
 Beschreibung: {beschreibung}
 
-1. ist_ps4: Ist auf den Fotos eindeutig eine PlayStation 4 KONSOLE (FAT, Slim oder Pro) zu sehen?
-   PS3, PS5, PS2, Xbox, Nintendo usw. sind KEINE PS4. Nur Spiele, nur Controller oder nur Zubehoer
-   ohne Konsole -> false.
-2. variante: "FAT", "Slim" oder "Pro" (nach Aussehen; bei Unsicherheit "FAT").
-3. Controller auf den Fotos, nur ORIGINAL Sony DualShock 4 (PS-Logo in der Mitte, Lightbar oben):
-   controller_schwarz, controller_farbig. Nachbauten / unsichere nicht zaehlen.
-4. spiele_auf_fotos: Anzahl PS4-Spiele (Huellen/Discs), die auf den Fotos zu sehen sind.
-5. defekt_verdacht: true, wenn Fotos oder Text auf Defekt hindeuten.
+1. ist_ps4: Ist auf den Fotos eindeutig eine komplette PlayStation 4 KONSOLE (FAT, Slim oder Pro) zu sehen,
+   die zum Angebot gehoert? PS3, PS5, PS2, Xbox, Nintendo usw. sind KEINE PS4. Nur Spiele, nur Controller,
+   nur Gehaeuse/Abdeckung/Ersatzteile oder nur Zubehoer -> false (nur_teile = true).
+2. stockbild: true, wenn Fotos wie Werbe-/Katalog-/Internetbilder aussehen (weisser Hintergrund, Produktfoto).
+   mehrere_konsolen: true, wenn auf den Fotos verschiedene Konsolen zu sehen sind.
+3. variante: "FAT", "Slim" oder "Pro". variante_sicher: true NUR wenn eindeutig erkennbar
+   (Pro: 3 Schichten, Slim: abgerundet, flach, keine glaenzende Haelfte). Sonst false.
+4. Controller: nur ORIGINAL Sony DualShock 4 (PS-Logo in der Mitte, Lightbar oben), die auf ECHTEN
+   Fotos des Verkaeufers (keine Stockbilder) eindeutig zum Angebot gehoeren. Jeden Controller nur
+   einmal zaehlen, auch wenn er auf mehreren Fotos ist. Im Zweifel weniger zaehlen.
+   controller_schwarz, controller_farbig (farbig = alles nicht schwarze, z.B. weiss, rot, camo).
+5. spiele_auf_fotos: Anzahl PS4-Spiele (Huellen/Discs) auf echten Fotos.
+6. defekt_verdacht: true, wenn Fotos oder Text auf Defekt hindeuten.
 
 Antworte NUR mit diesem JSON:
-{{"ist_ps4": true, "andere_konsole": "", "variante": "FAT", "controller_schwarz": 0,
-  "controller_farbig": 0, "spiele_auf_fotos": 0, "defekt_verdacht": false,
+{{"ist_ps4": true, "nur_teile": false, "andere_konsole": "", "stockbild": false, "mehrere_konsolen": false,
+  "variante": "FAT", "variante_sicher": false, "controller_schwarz": 0, "controller_farbig": 0,
+  "spiele_auf_fotos": 0, "defekt_verdacht": false,
   "kurz": "was du siehst, max 15 Woerter, deutsch"}}"""
 
 
@@ -336,9 +342,15 @@ def wert_aus_fotos(j, titel, pl):
             return max(0, min(int(j.get(k) or 0), mx))
         except (TypeError, ValueError):
             return 0
+    ja = lambda k: j.get(k) is True or str(j.get(k)).lower() == "true"
+    unsicher = ja("stockbild") or ja("mehrere_konsolen")
     v = str(j.get("variante") or "FAT").lower()
+    if unsicher or not ja("variante_sicher"):
+        v = "fat"  # im Zweifel guenstigste Variante
     var = "PS4 Pro" if "pro" in v else ("PS4 Slim" if "slim" in v else "PS4")
     schwarz, farbig, spiele = n("controller_schwarz", 4), n("controller_farbig", 4), n("spiele_auf_fotos", 15)
+    if unsicher:  # Stock-/Fremdbilder: hoechstens 1 Controller, keine Spiele
+        schwarz, farbig, spiele = min(schwarz + farbig, 1), 0, 0
     wert = (pl["console"][var] + schwarz * pl["controller"]["schwarz"] + farbig * pl["controller"]["farbig"]
             + spiele * pl.get("game_flat_price", 3))
     return var, schwarz + farbig, spiele, wert
@@ -705,7 +717,8 @@ def main():
             j, info = foto_pruefung(env, a, d)
             if j is None:
                 grund = f"Fotopruefung nicht moeglich ({info})"
-            elif j.get("ist_ps4") is False or str(j.get("ist_ps4")).lower() == "false":
+            elif (j.get("ist_ps4") is False or str(j.get("ist_ps4")).lower() == "false"
+                  or j.get("nur_teile") is True):
                 grund = f"keine PS4 auf Fotos ({j.get('andere_konsole') or j.get('kurz') or ''})"[:80]
             elif j.get("defekt_verdacht") is True:
                 grund = f"Defekt-Verdacht laut Fotos/Text ({j.get('kurz', '')})"[:80]
