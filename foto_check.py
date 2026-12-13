@@ -62,7 +62,7 @@ controller_farbig NUR solche Original-Controller.
   Im Zweifel ist es ein Nachbau.
 Zaehle Controller nur, wenn du sie wirklich siehst. Kein Controller sichtbar = 0.
 
-Spiele: Zaehle jede PS4-Spielhuelle bzw. Disc einzeln, auch wenn sie gestapelt oder nebeneinander
+Spiele: PS4- UND PS5-Spiele zaehlen beide mit. Zaehle jede Spielhuelle bzw. Disc einzeln, auch wenn sie gestapelt oder nebeneinander
 liegen (jeder Huellenruecken = 1 Spiel). Zaehle genau, nicht schaetzen.
 
 Beschreibe JEDES Foto einzeln (Foto 1, Foto 2, ...): Was ist zu sehen? Welche Konsole (FAT, Slim,
