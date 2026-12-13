@@ -522,8 +522,6 @@ def main():
             grund = f"keine Konsole (Art: {d['art']})"
         elif not konsole_beleg:
             grund = "wohl nur Controller/Zubehoer"
-        elif ctrl == 0:
-            grund = "ohne (Original-)Controller"
         elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
