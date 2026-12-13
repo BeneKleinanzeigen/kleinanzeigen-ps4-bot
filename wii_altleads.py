@@ -10,6 +10,10 @@ Aufruf auf dem Server:
     cd /root/ps4bot && python3 wii_altleads.py --test
     cd /root/ps4bot && python3 wii_altleads.py --von 30.11. --bis 06.12. --telegram
 
+Foto-Pruefung (Pflicht): Die KI bekommt NUR die Fotos (kein Text) und Referenzbilder der
+Spiele. Erst Claude Haiku fuer jedes Inserat, bei moeglichem Lead zusaetzlich Claude Opus.
+Ein Inserat testen: python3 wii_foto_check.py <Nummer>
+
 Optionen wie bei altleads.py: --von --bis --seiten --min-marge --nur-gesenkt --nur-sicher
 --plz --umkreis --telegram --test
 """
@@ -157,16 +161,86 @@ def schaetze_wert(titel, beschr):
     return var, ctrl, ctrl_art, nun, spiele, round(wert, 2)
 
 
-# ---- Bildanalyse mit Claude (Fotos sind wichtiger als der Text) ------------
-MODELL = "claude-opus-5-5"   # genauestes Modell; mit --modell aenderbar
+# ---- Bildanalyse mit Claude: NUR Fotos, kein Text -------------------------
+# Lehren aus der PS4-Pruefung (13.12.): Die KI bekommt keinen Titel/keine Beschreibung
+# (sonst uebernimmt sie falsche Angaben), beschreibt jedes Foto einzeln, und gezaehlt wird
+# pro Gegenstand das MAXIMUM auf EINEM Foto (nichts doppelt).
+MODELL_SCHNELL = "claude-haiku-5-5"   # Vorpruefung fuer jedes Inserat
+MODELL_GENAU = "claude-opus-5-5"      # genaue Pruefung, nur wenn ein Lead moeglich ist
+ERSATZ = {"claude-haiku-5-5": "claude-haiku-4-5-20251001", "claude-opus-5-5": "claude-sonnet-5-5"}
+PUFFER_VORPRUEFUNG = 20   # Haiku uebersieht eher Spiele -> grosszuegig an die genaue Pruefung geben
 MAX_BILDER = 15
-CTRL_PREIS = {  # Schluessel, die Claude zurueckgibt -> Benes Preis
-    "wiimote": 8.5, "wiimote_motionplus": 14.0, "wiimote_special_edition": 25.0,
-    "wiimote_noname": 2.0, "classic_klein": 8.0, "classic_gross": 12.0,
-    "wiiu_pro": 20.0, "wiiu_pro_noname": 5.0, "wiiu_gamepad_extra": 42.5,
-    "nunchuk": 3.5, "nunchuk_noname": 0.5,
+CTRL_PREIS = {  # Feld pro Foto -> Benes Preis
+    "wiimote_original": 8.5, "wiimote_motionplus": 14.0, "wiimote_special": 25.0,
+    "wiimote_ohne_logo": 2.0, "classic_klein": 8.0, "classic_gross": 12.0,
+    "wiiu_pro": 20.0, "wiiu_pro_nachbau": 5.0, "nunchuk_original": 3.5, "nunchuk_nachbau": 0.5,
 }
 SPIEL_PREIS = {name: w for _, name, w in SPIELE}
+AUSSEHEN = {  # Hilfe fuer die KI: so sehen Cover/Discs aus
+    "Mario Kart": "Mario Kart Wii: Mario im Kart, oft mit weissem Wii-Wheel-Lenkrad im Paket; Disc mit Mario-Kart-Logo",
+    "Mario Bros": "New Super Mario Bros. Wii: Mario, Luigi und zwei Toads springen, blauer Himmel",
+    "Wii Sports": "Wii Sports: weisses/hellblaues Cover mit Tennis-/Bowling-Szene, oft nur Papierhuelle (lag der Wii bei)",
+    "Wii Sports Resort": "Wii Sports Resort: Insel/Meer, Jetski/Schwertkampf, oft mit MotionPlus-Adapter",
+    "Wii Sports + Resort": "Wii Sports + Wii Sports Resort auf EINER Disc (Bundle-Version)",
+    "Wii Fit + Board": "Wii Fit / Wii Fit Plus: weisses Cover mit Balance Board; das Board selbst ist eine weisse flache Waage",
+    "Wii Party": "Wii Party: bunte Mii-Figuren, viele kleine Spielfiguren",
+    "Mario Galaxy": "Super Mario Galaxy 1 oder 2: Mario fliegt im Weltall, Sterne, Planeten",
+    "Mario Allstars": "Super Mario All-Stars 25-Jahre-Edition: rote Box mit Mario, Booklet + Soundtrack-CD",
+    "Smash Bros": "Super Smash Bros. Brawl: viele Nintendo-Figuren, Smash-Logo (Kreis mit Kreuz)",
+    "Mario Party 8": "Mario Party 8: Mario und Freunde, Zirkus/Kirmes-Motiv, grosse 8",
+    "Mario Party 9": "Mario Party 9: Figuren in einem Auto/Boot, grosse 9",
+    "Animal Crossing": "Animal Crossing: Let's go to the City: Stadt, Tierfiguren, Bus",
+    "Olympische Spiele": "Mario & Sonic bei den Olympischen (Winter-)Spielen: Mario und Sonic zusammen, Olympia-Ringe",
+    "Donkey Kong": "Donkey Kong Country Returns oder Jungle Beat: Donkey Kong (Affe mit roter Krawatte)",
+    "Zelda": "The Legend of Zelda (Twilight Princess / Skyward Sword): Link mit Schwert",
+    "Just Dance": "Just Dance (jede Version): tanzende Silhouette, knallbunt",
+    "Zumba": "Zumba Fitness: tanzende Personen; mit Guertel = Zumba + Guertel",
+}
+
+PROMPT = """Du pruefst die FOTOS eines Kleinanzeigen-Inserats fuer einen Ankaeufer von Nintendo-Wii-Sachen.
+Du bekommst absichtlich KEINEN Titel und KEINE Beschreibung. Es zaehlt nur, was auf den Fotos
+wirklich zu sehen ist. Rate nicht. Vorher kamen evtl. REFERENZBILDER: die gehoeren NICHT zum Inserat,
+sie zeigen nur, wie die Spiele aussehen.
+
+KONSOLE (pro Foto): "wii" (normale Wii, weiss oder schwarz, hochkant/liegend, Disc-Schlitz vorne),
+"wii_mini" (kleine rote Wii mini mit Klappe oben), "wii_u_schwarz" / "wii_u_weiss" (Wii U: flach,
+glaenzend, abgerundet; gehoert ein Wii-U-Gamepad dazu = Tablet mit Bildschirm), "keine", "andere"
+(z.B. GameCube, Switch, PlayStation), "unklar".
+
+CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
+- wiimote_original: Original Wii Remote. Erkennbar am "Wii"-Logo unten auf der Vorderseite
+  (kleiner grauer/schwarzer Schriftzug "Wii" unter den Tasten 1 und 2). NUR wenn das Wii-Logo
+  auf dem Foto wirklich zu erkennen ist!
+- wiimote_motionplus: Original mit Aufschrift "Wii MotionPlus" unten (Wii Remote Plus) bzw. Original
+  mit aufgestecktem MotionPlus-Adapter, Wii-Logo erkennbar.
+- wiimote_special: Original-Sondermodell mit Wii-Logo (Mario-rot mit Muster, Zelda-gold, Luigi, Pikachu ...).
+- wiimote_ohne_logo: jede Wii-Fernbedienung, bei der das Wii-Logo NICHT zu sehen ist (Nachbau,
+  verdeckt, zu unscharf, zu weit weg). Im Zweifel IMMER hierhin.
+- nunchuk_original (Nintendo-Logo/typische matte Form) / nunchuk_nachbau (sonst, im Zweifel nachbau).
+- classic_klein: Original Classic Controller ohne Griffe. classic_gross: Classic Controller Pro mit Griffen.
+- wiiu_pro: Original Wii U Pro Controller. wiiu_pro_nachbau: Nachbau davon.
+- gamepad: Wii-U-Gamepad (Tablet mit Bildschirm), Anzahl.
+
+SPIELE - jede Huelle und jede lose Disc einzeln anschauen (Cover, Ruecken, Disc-Aufdruck lesen):
+Diese Spiele erkennen und mit GENAU diesem Namen in spiele_liste eintragen:
+{spiele}
+Alle anderen Wii/Wii-U-Spiele (oder unlesbare Spiele) nur ZAEHLEN in spiele_sonstige.
+Leere Huellen ohne Disc, Anleitungen, Spiele anderer Konsolen: nicht zaehlen.
+
+ZUBEHOER (zubehoer_liste, genaue Namen): Lenkrad (je Stueck), Mikrofon, Matte, Skateboard,
+HDMI Adapter, MotionPlus Adapter (nur lose, nicht an einer Remote). Balance Board = "Wii Fit + Board" in spiele_liste.
+
+Beschreibe JEDES Foto einzeln (Foto 1, Foto 2, ...). Zahlen = was auf DIESEM Foto zu sehen ist.
+echtes_foto = false bei Werbe-/Katalog-/Internetbildern.
+
+Antworte NUR mit diesem JSON, ohne Text davor oder danach:
+{{"fotos": [{{"nr": 1, "zeigt": "kurz, deutsch", "echtes_foto": true, "konsole": "wii",
+   "wiimote_original": 0, "wiimote_motionplus": 0, "wiimote_special": 0, "wiimote_ohne_logo": 0,
+   "nunchuk_original": 0, "nunchuk_nachbau": 0, "classic_klein": 0, "classic_gross": 0,
+   "wiiu_pro": 0, "wiiu_pro_nachbau": 0, "gamepad": 0,
+   "spiele_liste": ["Mario Kart"], "spiele_sonstige": 0, "zubehoer_liste": [],
+   "logo_beleg": "wo das Wii-Logo zu sehen ist"}}],
+ "defekt_verdacht": false, "nur_teile": false, "kurz": "Gesamteindruck, max 15 Woerter, deutsch"}}"""
 
 
 def bild_urls(html):
@@ -179,12 +253,10 @@ def bild_urls(html):
     elif ende > 0:
         html = html[:ende]
     urls, gesehen = [], set()
-    for m in re.finditer(r'(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+)(\?rule=[^"\s&]+)?',
-                         html or ""):
-        basis = m.group(1)
-        if basis not in gesehen:
-            gesehen.add(basis)
-            urls.append(basis + "?rule=$_59.JPG")
+    for m in re.finditer(r"(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+)", html):
+        if m.group(1) not in gesehen:
+            gesehen.add(m.group(1))
+            urls.append(m.group(1) + "?rule=$_59.JPG")
     return urls[:MAX_BILDER]
 
 
@@ -201,115 +273,170 @@ def bild_b64(url):
         return None
 
 
-PROMPT = """Du pruefst ein Kleinanzeigen-Inserat fuer einen Ankaeufer von Nintendo-Wii-Konsolen.
-Die FOTOS sind die wichtigste Quelle: Beschreibungen nennen oft nicht alle Spiele und Controller.
-Schau dir JEDES Foto genau an und zaehle alles, was wirklich zu sehen ist (oder klar im Text steht).
-Zaehle nichts doppelt, wenn derselbe Gegenstand auf mehreren Fotos zu sehen ist.
-
-Titel: {titel}
-Beschreibung: {beschreibung}
-Preis: {preis} EUR
-
-1. Konsole: "wii" (normale Wii, weiss oder schwarz, mit GameCube-Klappen oder ohne), "wii_mini"
-   (kleine rote/schwarze Wii mini ohne Internet), "wii_u_schwarz" (Wii U Premium/32GB, schwarz),
-   "wii_u_weiss" (Wii U Basic/8GB, weiss), "keine" (keine Konsole im Angebot).
-   Bei Wii U: ist das Wii-U-Gamepad (Tablet mit Bildschirm) dabei? (gamepad_dabei true/false)
-2. Controller, jeden einzeln, mit genau einem dieser Typen:
-   - "wiimote": Original Wii Remote. Original erkennt man am "Wii"-Schriftzug unten auf der
-     Vorderseite und am Nintendo-Schriftzug, glatte saubere Verarbeitung.
-   - "wiimote_motionplus": Original Wii Remote Plus (Aufschrift "Wii MotionPlus" unten auf der Fernbedienung)
-     oder Original Wii Remote mit aufgestecktem MotionPlus-Adapter.
-   - "wiimote_special_edition": Original Sondermodell (z.B. Mario-rot mit Muster, Zelda-gold, Luigi, Pikachu).
-   - "wiimote_noname": Nachbau. Kein "Wii"-Logo unten, anderer Schriftzug, billige Optik, oft
-     glaenzend bunt, andere Tastenform. Wenn das Wii-Logo nicht erkennbar ist und die Remote nicht
-     eindeutig original aussieht: "wiimote_noname".
-   - "classic_klein": Original Classic Controller (kleiner, an Wiimote angeschlossen, ohne Griffe).
-   - "classic_gross": Original Classic Controller Pro (mit Griffen).
-   - "wiiu_pro": Original Wii U Pro Controller. "wiiu_pro_noname": Nachbau davon.
-   - "wiiu_gamepad_extra": ein ZUSAETZLICHES Wii-U-Gamepad (das erste gehoert zur Konsole).
-   - "nunchuk": Original Nunchuk (Nintendo-Logo). "nunchuk_noname": Nachbau-Nunchuk.
-3. Spiele: jedes Spiel einzeln (Huellen und lose Discs auf den Fotos lesen, Ruecken lesen).
-   Nimm, wenn passend, genau einen dieser Namen: {spiele}.
-   "Wii Fit + Board" nur, wenn ein Balance Board dabei ist (Board ohne Spiel auch so nennen).
-   Sonst den echten Spieltitel. Wenn ein Titel nicht lesbar ist: "unlesbar".
-4. Weiteres Zubehoer: Lenkrad, Mikrofon, Matte, Skateboard, HDMI Adapter, MotionPlus Adapter
-   (nur einzelne, nicht an einer Remote steckende), Zumba + Guertel.
-5. Hinweise auf Defekt (Laufwerk liest nicht, Bastler, Konsole fehlt, nur Huelle, Leerhuellen).
-
-Antworte NUR mit diesem JSON, ohne Text davor oder danach:
-{{"konsole": "wii", "gamepad_dabei": false, "konsole_original": true,
-  "controller": [{{"typ": "wiimote", "beleg": "Foto 2, Wii-Logo sichtbar"}}],
-  "spiele": [{{"name": "Mario Kart", "beleg": "Foto 3"}}],
-  "zubehoer": ["Lenkrad"],
-  "defekt_verdacht": false, "leerhuellen_verdacht": false,
-  "sicherheit": "hoch|mittel|niedrig",
-  "unklar": "was du nicht sicher erkennen konntest (kurz, deutsch)"}}"""
-
-
-def claude_analyse(env, a, html, modell):
-    key = env.get("ANTHROPIC_API_KEY")
-    if not key:
-        return None, "kein ANTHROPIC_API_KEY in .env"
-    urls = bild_urls(html)
-    inhalt = []
-    for i, u in enumerate(urls, 1):
-        b = bild_b64(u)
-        if b:
-            inhalt += [{"type": "text", "text": f"Foto {i}:"}, {"type": "image", "source": b}]
-    if not inhalt:
-        return None, "keine Fotos geladen"
-    prompt = PROMPT.format(titel=a["titel"], beschreibung=a.get("beschreibung", "")[:3000],
-                           preis=a["preis"], spiele=", ".join(SPIEL_PREIS))
-    body = {"model": modell, "max_tokens": 2000,
-            "messages": [{"role": "user", "content": REFERENZ + inhalt + [{"type": "text", "text": prompt}]}]}
-    for versuch in range(3):
+def frage(modell, bilder, key):
+    inhalt = list(REFERENZ)
+    for i, b in enumerate(bilder, 1):
+        inhalt += [{"type": "text", "text": f"Foto {i} (Inserat):"}, {"type": "image", "source": b}]
+    spiele = "\n".join(f"- \"{n}\": {AUSSEHEN.get(n, '')}" for n in SPIEL_PREIS
+                       if n not in ("Lenkrad", "Mikrofon", "Matte", "Skateboard", "HDMI Adapter",
+                                    "MotionPlus Adapter", "Zumba + Guertel"))
+    prompt = PROMPT.format(spiele=spiele + "\n- \"Zumba + Guertel\": Zumba-Spiel mit Fitness-Guertel")
+    body = {"model": modell, "max_tokens": 8000,
+            "messages": [{"role": "user", "content": inhalt + [{"type": "text", "text": prompt}]}]}
+    fehler = ""
+    for versuch in range(4):
         try:
-            r = A.requests.post("https://api.anthropic.com/v1/messages", json=body, timeout=180, headers={
+            r = A.requests.post("https://api.anthropic.com/v1/messages", json=body, timeout=240, headers={
                 "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            if r.status_code in (400, 404) and body["model"] in ERSATZ and "model" in r.text:
+                fehler = f"{body['model']} abgelehnt"
+                body["model"] = ERSATZ[body["model"]]
+                continue
             if r.status_code in (429, 500, 529):
-                A.time.sleep(20 * (versuch + 1))
+                A.time.sleep(15 * (versuch + 1))
                 continue
             if r.status_code != 200:
                 return None, f"Claude-Fehler {r.status_code}: {r.text[:200]}"
-            txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-            return json.loads(txt[txt.find("{"):txt.rfind("}") + 1]), f"{len(inhalt) // 2} Fotos"
+            j = r.json()
+            txt = "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
+            return json.loads(txt[txt.find("{"):txt.rfind("}") + 1]), body["model"]
         except Exception as e:
-            fehler = str(e)
+            fehler = str(e)[:120]
             A.time.sleep(5)
-    return None, "Claude nicht erreichbar " + (locals().get("fehler") or "")
+    return None, "Claude nicht erreichbar " + fehler
 
 
-def wert_aus_analyse(j):
-    k = j.get("konsole", "keine")
-    if k == "wii_u_schwarz":
-        var, wert = "Wii U", KONSOLE["Wii U"] if j.get("gamepad_dabei") else KONSOLE["Wii U ohne Gamepad"]
-    elif k == "wii_u_weiss":
-        var, wert = "Wii U weiss", KONSOLE["Wii U weiss"] if j.get("gamepad_dabei") else KONSOLE["Wii U ohne Gamepad"]
-    elif k == "wii_mini":
-        var, wert = "Wii mini", KONSOLE["Wii mini"]
-    elif k == "wii":
-        var, wert = "Wii", KONSOLE["Wii"]
+def _z(x, mx=6):
+    try:
+        return max(0, min(int(x or 0), mx))
+    except (TypeError, ValueError):
+        return 0
+
+
+def bewerte(j):
+    """Foto-Beschreibung -> Inhalt und Wert nach Benes Liste (vorsichtig, nichts doppelt)."""
+    fotos = [f for f in (j.get("fotos") or []) if isinstance(f, dict)]
+    echte = [f for f in fotos if f.get("echtes_foto") is not False] or fotos
+    stock = len(echte) < len(fotos)
+    konsolen = {str(f.get("konsole", "")).lower() for f in echte} - {"keine", "unklar", ""}
+    erg = {"fotos": fotos, "kurz": j.get("kurz", ""), "grund": None}
+    wii = konsolen & {"wii", "wii_mini", "wii_u_schwarz", "wii_u_weiss"}
+    if not wii:
+        erg.update(variante="keine Konsole", wert=0.0, grund="keine Wii-Konsole auf den Fotos", teile=[])
+        return erg
+    if "andere" in konsolen:
+        erg["grund"] = "andere Konsole auf den Fotos"
+    elif j.get("nur_teile") is True:
+        erg["grund"] = "nur Teile"
+    elif j.get("defekt_verdacht") is True:
+        erg["grund"] = "Defekt-Verdacht (Fotos)"
+    # mehrere Varianten auf den Fotos -> die guenstigste nehmen
+    rang = ["wii_mini", "wii", "wii_u_weiss", "wii_u_schwarz"]
+    k = min(wii, key=rang.index)
+    gamepad = max(_z(f.get("gamepad"), 3) for f in echte)
+    if k.startswith("wii_u"):
+        var = "Wii U" if k == "wii_u_schwarz" else "Wii U weiss"
+        if not gamepad:
+            var = "Wii U ohne Gamepad"
+        extra_pads = max(0, gamepad - 1)
     else:
-        var, wert = "keine Konsole", 0.0
-    if k.startswith("wii_u") and not j.get("gamepad_dabei"):
-        var += " ohne Gamepad"
-    ctrl = Counter(c.get("typ", "") for c in j.get("controller", []) if isinstance(c, dict))
-    for typ, n in ctrl.items():
-        wert += CTRL_PREIS.get(typ, 0) * n
-    spiele, unbekannt = [], []
-    for s in j.get("spiele", []):
-        name = s.get("name", "") if isinstance(s, dict) else str(s)
-        if name in SPIEL_PREIS:
-            spiele.append(name)
-            wert += SPIEL_PREIS[name]
-        else:
-            unbekannt.append(name)
-    for z in j.get("zubehoer", []):
-        if z in SPIEL_PREIS:
-            spiele.append(z)
-            wert += SPIEL_PREIS[z]
-    wert += len(unbekannt) * SONSTIGES_SPIEL
-    return var, ctrl, spiele, unbekannt, round(wert, 2)
+        var = "Wii mini" if k == "wii_mini" else "Wii"
+        extra_pads = 0
+    wert = KONSOLE[var] + extra_pads * GAMEPAD
+    teile = []
+    if extra_pads:
+        teile.append(f"{extra_pads}x extra Gamepad")
+    anzahl = {}
+    for feld, preis in CTRL_PREIS.items():
+        n = max(_z(f.get(feld)) for f in echte)       # Maximum auf EINEM Foto
+        if stock:
+            n = 0 if feld != "wiimote_ohne_logo" else min(n, 1)
+        if n:
+            anzahl[feld] = n
+            wert += n * preis
+            teile.append(f"{n}x {KURZ.get(feld, feld)}")
+    spiele = []
+    for f in echte:
+        for s in (f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or []):
+            if s in SPIEL_PREIS and s not in spiele:
+                spiele.append(s)
+    if "Wii Sports + Resort" in spiele:
+        spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")]
+    elif "Wii Sports" in spiele and "Wii Sports Resort" in spiele:
+        spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")] + ["Wii Sports + Resort"]
+    if "Zumba + Guertel" in spiele and "Zumba" in spiele:
+        spiele.remove("Zumba")
+    sonstige = max(_z(f.get("spiele_sonstige"), 30) for f in echte)
+    if stock:
+        spiele, sonstige = [], 0
+    wert += sum(SPIEL_PREIS[s] for s in spiele) + sonstige * SONSTIGES_SPIEL
+    erg.update(variante=var, anzahl=anzahl, spiele=spiele, sonstige=sonstige, teile=teile,
+               wert=round(wert, 2), vorsichtig=stock or len(wii) > 1)
+    return erg
+
+
+GRUPPEN = [  # (Original-Sorten billigste zuerst, Nachbau-Sorte)
+    (["wiimote_original", "wiimote_motionplus", "wiimote_special"], "wiimote_ohne_logo"),
+    (["nunchuk_original"], "nunchuk_nachbau"),
+    (["wiiu_pro"], "wiiu_pro_nachbau"),
+    (["classic_klein", "classic_gross"], None),
+]
+
+
+def kombiniere(schnell, genau):
+    """Haiku + Opus vorsichtig zusammen: Original-Controller nur so viele, wie BEIDE erkannt haben
+    (Wii-Logo!), der Rest zaehlt als Noname. Spiele zaehlt die genaue Pruefung (liest Cover und
+    Discs besser). Konsole: die guenstigere der beiden."""
+    erg = dict(genau)
+    var = genau["variante"]
+    if KONSOLE.get(schnell.get("variante"), 999) < KONSOLE[var]:
+        var = schnell["variante"]
+    g_a, s_a = genau.get("anzahl", {}), schnell.get("anzahl", {})
+    anzahl = {}
+    for originale, nachbau in GRUPPEN:
+        g_n = sum(g_a.get(f, 0) for f in originale)
+        erlaubt = min(g_n, sum(s_a.get(f, 0) for f in originale))
+        for f in originale:                      # billigste Sorte zuerst auffuellen
+            n = min(g_a.get(f, 0), erlaubt)
+            erlaubt -= n
+            if n:
+                anzahl[f] = n
+        rest = g_n - sum(anzahl.get(f, 0) for f in originale)
+        if nachbau:
+            n = g_a.get(nachbau, 0) + rest
+            if n:
+                anzahl[nachbau] = n
+    wert = KONSOLE[var] + sum(n * CTRL_PREIS[f] for f, n in anzahl.items())
+    extra = [t for t in genau.get("teile", []) if "Gamepad" in t]
+    if extra and var.startswith("Wii U") and genau["variante"].startswith("Wii U"):
+        wert += int(extra[0].split("x")[0]) * GAMEPAD
+    else:
+        extra = []
+    wert += sum(SPIEL_PREIS[s] for s in genau.get("spiele", [])) + genau.get("sonstige", 0) * SONSTIGES_SPIEL
+    erg.update(variante=var, anzahl=anzahl, wert=round(wert, 2),
+               teile=extra + [f"{n}x {KURZ.get(f, f)}" for f, n in anzahl.items()])
+    return erg
+
+
+def pruefe(urls, preis, min_marge, key):
+    """2 Stufen: Haiku fuer alle, Opus nur wenn ein Lead moeglich ist. -> (ergebnis, info)"""
+    bilder = [b for b in (bild_b64(u) for u in urls[:MAX_BILDER]) if b]
+    if not bilder:
+        return None, "keine Fotos geladen"
+    j, m1 = frage(MODELL_SCHNELL, bilder, key)
+    if j is None:
+        return None, m1
+    schnell = bewerte(j)
+    schnell["modell"] = m1
+    if schnell["grund"] or schnell["wert"] + PUFFER_VORPRUEFUNG - (preis or 0) < min_marge:
+        return schnell, f"{len(bilder)} Fotos, nur Vorpruefung"
+    j2, m2 = frage(MODELL_GENAU, bilder, key)
+    if j2 is None:
+        return None, "genaue Pruefung fehlgeschlagen: " + m2
+    genau = bewerte(j2)
+    erg = genau if genau["grund"] else kombiniere(schnell, genau)
+    erg["modell"] = f"{m1} + {m2}"
+    return erg, f"{len(bilder)} Fotos"
 
 
 # ---- Referenzbilder der Spiele (Cover) -------------------------------------
@@ -413,10 +540,74 @@ def nur_abholung(html):
 
 
 SONSTIGES_SPIEL = 1.0   # Spiele, die nicht auf Benes Liste stehen (Bene, 13.12.)
-KURZ = {"wiimote": "Wiimote", "wiimote_motionplus": "Wiimote MotionPlus", "wiimote_special_edition":
-        "Wiimote Special", "wiimote_noname": "Wiimote Noname", "classic_klein": "Classic klein",
-        "classic_gross": "Classic gross", "wiiu_pro": "Wii U Pro", "wiiu_pro_noname": "Wii U Pro Noname",
-        "wiiu_gamepad_extra": "extra Gamepad", "nunchuk": "Nunchuk", "nunchuk_noname": "Nunchuk Noname"}
+KURZ = {"wiimote_original": "Wiimote (Wii-Logo)", "wiimote_motionplus": "Wiimote MotionPlus",
+        "wiimote_special": "Wiimote Special Edition", "wiimote_ohne_logo": "Wiimote ohne Logo/Noname",
+        "classic_klein": "Classic klein", "classic_gross": "Classic gross", "wiiu_pro": "Wii U Pro",
+        "wiiu_pro_nachbau": "Wii U Pro Noname", "nunchuk_original": "Nunchuk", "nunchuk_nachbau": "Nunchuk Noname"}
+
+
+def inhalt_text(a):
+    teile = [a["variante"]] + list(a.get("teile", []))
+    if a.get("fspiele"):
+        teile.append(", ".join(a["fspiele"]))
+    if a.get("sonstige"):
+        teile.append(f"+ {a['sonstige']} andere Spiele")
+    return " | ".join(teile)
+
+
+def einzel_test(ziel, env, min_marge=None):
+    """Ein Inserat: beide Pruefungen einzeln zeigen, Foto fuer Foto (zum Kontrollieren)."""
+    key = env.get("ANTHROPIC_API_KEY")
+    if not key:
+        print("Kein ANTHROPIC_API_KEY in .env gefunden.")
+        sys.exit(1)
+    nr = re.sub(r"\D", "", ziel)
+    versuche = [ziel] if ziel.startswith("http") else [
+        f"{A.BASE}/s-anzeige/{nr}", f"{A.BASE}/s-anzeige/wii/{nr}-279-1", f"{A.BASE}/s-{nr}/k0"]
+    html = ""
+    for url in versuche:
+        html = A.hole(url) or ""
+        if "viewad-description" in html:
+            break
+    if "viewad-description" not in html:
+        print("Inserat nicht gefunden. Bitte den kompletten Link aus dem Browser nehmen.")
+        sys.exit(1)
+    titel = A.text((re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S) or [None, ""])[1])
+    preis = A.zahl(A.text((re.search(r'id="viewad-price"[^>]*>(.*?)<', html, re.S) or [None, ""])[1])) or 0
+    abholung = nur_abholung(html)
+    mm = min_marge if min_marge is not None else mindest_marge(preis, abholung)
+    urls = bild_urls(html)
+    print(f"Titel: {titel} | Preis: {preis} EUR | {'Nur Abholung | ' if abholung else ''}Mindestmarge {mm} EUR")
+    print(f"(Titel und Text gehen NICHT an die KI, nur die Fotos.) {len(urls)} Fotos")
+    REFERENZ[:] = referenz_bloecke()
+    print(f"{(len(REFERENZ) - 2) // 2 if REFERENZ else 0} Referenzbilder")
+    bilder = [b for b in (bild_b64(u) for u in urls) if b]
+    erg = []
+    for modell in (MODELL_SCHNELL, MODELL_GENAU):
+        j, info = frage(modell, bilder, key)
+        print(f"\n=== {info} ===")
+        if j is None:
+            continue
+        for f in j.get("fotos", []):
+            ctrl = ", ".join(f"{_z(f.get(k))}x {KURZ[k]}" for k in CTRL_PREIS if _z(f.get(k)))
+            sp = ", ".join(f.get("spiele_liste") or [])
+            print(f"  Foto {f.get('nr')}: {f.get('konsole')} | {ctrl or 'keine Controller'}"
+                  f"{' | Gamepad ' + str(f.get('gamepad')) if _z(f.get('gamepad')) else ''}"
+                  f" | Spiele: {sp or '-'}{' + ' + str(f.get('spiele_sonstige')) + ' andere' if _z(f.get('spiele_sonstige'), 30) else ''}"
+                  f"{' | Zubehoer: ' + ', '.join(f.get('zubehoer_liste')) if f.get('zubehoer_liste') else ''}"
+                  f"{' | STOCKBILD' if f.get('echtes_foto') is False else ''}\n           {f.get('zeigt')}"
+                  f"{' | Logo: ' + str(f.get('logo_beleg')) if f.get('logo_beleg') else ''}")
+        e = bewerte(j)
+        erg.append(e)
+        a = dict(variante=e["variante"], teile=e.get("teile", []), fspiele=e.get("spiele", []),
+                 sonstige=e.get("sonstige", 0))
+        print(f"  -> {e['grund'] or ''} {inhalt_text(a)} | Wert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR")
+    if len(erg) == 2 and not erg[1]["grund"] and erg[0]["variante"] != "keine Konsole":
+        e = kombiniere(erg[0], erg[1])
+        a = dict(variante=e["variante"], teile=e.get("teile", []), fspiele=e.get("spiele", []),
+                 sonstige=e.get("sonstige", 0))
+        print(f"\nENDERGEBNIS: {inhalt_text(a)}\nWert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR -> "
+              f"{'LEAD' if e['wert'] - preis >= mm else 'kein Lead'}")
 
 
 def main():
@@ -435,7 +626,7 @@ def main():
     ap.add_argument("--von", default="")
     ap.add_argument("--bis", default="")
     ap.add_argument("--test", action="store_true")
-    ap.add_argument("--modell", default=MODELL, help="Claude-Modell fuer die Fotos")
+    ap.add_argument("--pruefe", default="", help="EIN Inserat (Nummer oder Link) genau pruefen und alles anzeigen")
     ap.add_argument("--ohne-fotos", action="store_true", help="nur Text auswerten (ungenau)")
     ap.add_argument("--max-analysen", type=int, default=300, help="max. Inserate mit Foto-Analyse")
     ap.add_argument("--referenz-laden", action="store_true", help="Cover-Bilder einmalig herunterladen")
@@ -443,15 +634,19 @@ def main():
     if args.referenz_laden:
         referenz_laden()
         return
-    A.warte_auf_sperre()
     env = A.lade_env()
+    if args.pruefe:
+        einzel_test(args.pruefe, env, args.min_marge)
+        return
+    A.warte_auf_sperre()
     fotos = not args.ohne_fotos
     if fotos and not env.get("ANTHROPIC_API_KEY"):
         print("ACHTUNG: kein ANTHROPIC_API_KEY in .env gefunden -> keine Foto-Analyse moeglich.")
         sys.exit(1)
     if fotos:
         REFERENZ[:] = referenz_bloecke()
-        print(f"Foto-Analyse mit {args.modell}, {(len(REFERENZ) - 2) // 2 if REFERENZ else 0} Referenzbilder")
+        print(f"Foto-Analyse: {MODELL_SCHNELL}, bei moeglichem Lead zusaetzlich {MODELL_GENAU}; "
+              f"{(len(REFERENZ) - 2) // 2 if REFERENZ else 0} Referenzbilder")
 
     begriffe = list(SUCHBEGRIFFE)
     if args.test:
@@ -596,19 +791,18 @@ def main():
         a["min_marge"] = args.min_marge if args.min_marge is not None else mindest_marge(a["preis"], a["abholung"])
         if not grund and fotos and analysen < args.max_analysen:
             analysen += 1
-            j, info = claude_analyse(env, a, html, args.modell)
-            if j:
-                var, ctrl_z, spiele, unbekannt, wert = wert_aus_analyse(j)
-                a.update(foto=True, variante=var, wert=wert, marge=round(wert - a["preis"], 2), spiele=spiele,
-                         ctrl_z=ctrl_z, unbekannt=unbekannt, sicherheit=j.get("sicherheit", "?"),
-                         unklar=j.get("unklar", ""), info=info)
-                if var == "keine Konsole":
-                    grund = "Fotos: keine Konsole"
-                elif j.get("defekt_verdacht") or j.get("leerhuellen_verdacht"):
-                    grund = "Fotos: Defekt/Leerhuellen-Verdacht"
+            e, info = pruefe(bild_urls(html), a["preis"], a["min_marge"], env["ANTHROPIC_API_KEY"])
+            if e:
+                a.update(foto=True, variante=e["variante"], wert=e["wert"], marge=round(e["wert"] - a["preis"], 2),
+                         fspiele=e.get("spiele", []), sonstige=e.get("sonstige", 0), teile=e.get("teile", []),
+                         kurz=e.get("kurz", ""), info=f"{info}, {e.get('modell')}",
+                         vorsichtig=e.get("vorsichtig"))
+                if e["grund"]:
+                    grund = "Fotos: " + e["grund"]
             else:
-                a["unklar"] = "Foto-Analyse fehlgeschlagen: " + info
-                print("    ! " + info)
+                grund = "Foto-Pruefung fehlgeschlagen: " + info
+        elif not grund and fotos:
+            grund = "max. Anzahl Foto-Pruefungen erreicht"
         if grund:
             fakes.append((a, grund))
         elif a["marge"] >= a["min_marge"]:
@@ -616,10 +810,7 @@ def main():
         print(f"  [{i}/{len(vorab)}] {a['preis']} EUR  {a['titel'][:50]}  -> "
               f"{grund or ('LEAD' if a['marge'] >= a['min_marge'] else 'zu teuer (Wert ~%s)' % a['wert'])}")
         if a.get("foto"):
-            print(f"      Fotos ({a['info']}): {a['variante']}, "
-                  f"{', '.join(f'{n}x {KURZ.get(t, t)}' for t, n in a['ctrl_z'].items()) or 'keine Controller'}, "
-                  f"Spiele: {', '.join(a['spiele'] + a['unbekannt']) or '-'} | Wert ~{a['wert']:g} | "
-                  f"Sicherheit {a['sicherheit']}")
+            print(f"      Fotos ({a['info']}): {inhalt_text(a)} | Wert ~{a['wert']:g}")
 
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE WII-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
@@ -631,21 +822,16 @@ def main():
         konto = f"{a['aktiv_seit']:%m.%Y}" if a.get("aktiv_seit") else "?"
         inhalt = [a["variante"]]
         if a.get("foto"):
-            inhalt += [f"{n}x {KURZ.get(t, t)}" for t, n in a["ctrl_z"].items()]
-            if a["spiele"]:
-                inhalt.append(", ".join(a["spiele"]))
-            if a["unbekannt"]:
-                inhalt.append("+ " + ", ".join(a["unbekannt"]) + " (nicht auf Liste)")
+            inhalt = [inhalt_text(a)]
         elif a["controller"]:
             inhalt.append(f"{a['controller']} Contr.{' ' + a['ctrl_art'] if a['ctrl_art'] else ''}")
         if not a.get("foto") and a["nunchuk"]:
             inhalt.append(f"{a['nunchuk']} Nunchuk")
         if not a.get("foto") and a["spiele"]:
             inhalt.append(", ".join(a["spiele"]))
-        pruef = ("Fotos geprueft, Sicherheit " + a.get("sicherheit", "?")) if a.get("foto") \
+        pruef = ("Fotos geprueft" + (" (VORSICHTIG: Stockbild/mehrere Konsolen)" if a.get("vorsichtig") else "")
+                 + (": " + a["kurz"][:100] if a.get("kurz") else "")) if a.get("foto") \
             else "NUR TEXT, Fotos nicht geprueft"
-        if a.get("unklar"):
-            pruef += " | unklar: " + a["unklar"][:120]
         zeilen.append(
             f"{a['preis']} EUR{gesenkt} | {' | '.join(inhalt)} | Wert ~{a['wert']:g} | Marge ~{a['marge']:g}\n"
             f"{a['titel'][:70]}\n{a['ort']} | online seit {seit} | Konto seit {konto} | "
