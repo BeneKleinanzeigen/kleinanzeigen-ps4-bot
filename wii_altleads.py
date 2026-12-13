@@ -424,6 +424,7 @@ def main():
     if args.referenz_laden:
         referenz_laden()
         return
+    A.warte_auf_sperre()
     env = A.lade_env()
     fotos = not args.ohne_fotos
     if fotos and not env.get("ANTHROPIC_API_KEY"):

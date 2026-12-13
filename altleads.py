@@ -14,6 +14,7 @@ Optionen (alle optional):
     --telegram         Ergebnis zusaetzlich an den gefilterten Telegram-Chat schicken
 """
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -77,6 +78,46 @@ def lade_env():
                 env.setdefault(k.strip().removeprefix("export ").strip(),
                                v.strip().strip('"').strip("'"))
     return env
+
+
+SPERRE = None
+
+
+def andere_suche_laeuft():
+    """Laeuft schon ein anderes Such-Skript (altleads.py / wii_altleads.py)?"""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) in (os.getpid(), os.getppid()):
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                teile = f.read().decode(errors="ignore").split("\0")
+        except OSError:
+            continue
+        if teile and "python" in os.path.basename(teile[0]) and any(
+                os.path.basename(t) in ("altleads.py", "wii_altleads.py") for t in teile[1:3]):
+            return True
+    return False
+
+
+def warte_auf_sperre():
+    """Immer nur EINE Suche gleichzeitig (PS4 und Wii). Die zweite wartet, bis die erste fertig ist."""
+    global SPERRE
+    SPERRE = open(os.path.join(HERE, "suche.lock"), "w")
+    gewartet = False
+    while True:
+        try:
+            fcntl.flock(SPERRE, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not andere_suche_laeuft():  # auch alte Versionen ohne Sperre beachten
+                break
+            fcntl.flock(SPERRE, fcntl.LOCK_UN)
+        except BlockingIOError:
+            pass
+        if not gewartet:
+            print(f"Es laeuft schon eine andere Suche. Warte, bis sie fertig ist ... ({datetime.now():%H:%M})")
+            gewartet = True
+        time.sleep(30)
+    if gewartet:
+        print(f"Andere Suche fertig, es geht los. ({datetime.now():%H:%M})")
 
 
 class Geblockt(Exception):
@@ -390,6 +431,7 @@ def main():
     if args.debug:
         debug_anzeige(args.debug)
         return
+    warte_auf_sperre()
 
     if args.test:
         SUCHBEGRIFFE[:] = ["ps4"]
