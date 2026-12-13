@@ -14,7 +14,6 @@ Optionen (alle optional):
     --telegram         Ergebnis zusaetzlich an den gefilterten Telegram-Chat schicken
 """
 import argparse
-import base64
 import fcntl
 import json
 import os
@@ -24,6 +23,8 @@ import time
 from datetime import datetime, timedelta
 
 import requests
+
+import foto_check
 
 BASE = "https://www.kleinanzeigen.de"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -239,9 +240,7 @@ def parse_suche(html):
 DETAIL_CACHE = {}
 
 # ---- Foto-Pruefung (gleiche Regeln wie der Live-Bot) -------------------------
-FOTO_MODELL = "claude-haiku-5-5"
-FOTO_MODELL_ALT = "claude-haiku-4-5-20251001"
-MAX_FOTOS = 6
+MAX_FOTOS = 8
 
 
 def bild_urls(html):
@@ -258,102 +257,6 @@ def bild_urls(html):
             gesehen.add(m.group(1))
             urls.append(m.group(1) + "?rule=$_59.JPG")
     return urls[:MAX_FOTOS]
-
-
-def bild_b64(url):
-    try:
-        r = S.get(url, timeout=20)
-        if r.status_code != 200 or len(r.content) < 2000:
-            return None
-        typ = r.headers.get("Content-Type", "image/jpeg").split(";")[0]
-        if typ not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
-            typ = "image/jpeg"
-        return {"type": "base64", "media_type": typ, "data": base64.b64encode(r.content).decode()}
-    except Exception:
-        return None
-
-
-FOTO_PROMPT = """Du pruefst ein Kleinanzeigen-Inserat fuer einen Ankaeufer von PS4-Konsolen.
-Die FOTOS sind entscheidend. Zaehle nur, was auf den Fotos wirklich zu sehen ist.
-Angaben in Titel/Beschreibung oder im Feld "Anzahl Controller" zaehlen NICHT, wenn es auf den Fotos nicht zu sehen ist.
-Zaehle nichts doppelt, wenn derselbe Gegenstand auf mehreren Fotos ist.
-
-Titel: {titel}
-Beschreibung: {beschreibung}
-
-1. ist_ps4: Ist auf den Fotos eindeutig eine komplette PlayStation 4 KONSOLE (FAT, Slim oder Pro) zu sehen,
-   die zum Angebot gehoert? PS3, PS5, PS2, Xbox, Nintendo usw. sind KEINE PS4. Nur Spiele, nur Controller,
-   nur Gehaeuse/Abdeckung/Ersatzteile oder nur Zubehoer -> false (nur_teile = true).
-2. stockbild: true, wenn Fotos wie Werbe-/Katalog-/Internetbilder aussehen (weisser Hintergrund, Produktfoto).
-   mehrere_konsolen: true, wenn auf den Fotos verschiedene Konsolen zu sehen sind.
-3. variante: "FAT", "Slim" oder "Pro". variante_sicher: true NUR wenn eindeutig erkennbar
-   (Pro: 3 Schichten, Slim: abgerundet, flach, keine glaenzende Haelfte). Sonst false.
-4. Controller: nur ORIGINAL Sony DualShock 4 (PS-Logo in der Mitte, Lightbar oben), die auf ECHTEN
-   Fotos des Verkaeufers (keine Stockbilder) eindeutig zum Angebot gehoeren. Jeden Controller nur
-   einmal zaehlen, auch wenn er auf mehreren Fotos ist. Im Zweifel weniger zaehlen.
-   controller_schwarz, controller_farbig (farbig = alles nicht schwarze, z.B. weiss, rot, camo).
-5. spiele_auf_fotos: Anzahl PS4-Spiele (Huellen/Discs) auf echten Fotos.
-6. defekt_verdacht: true, wenn Fotos oder Text auf Defekt hindeuten.
-
-Antworte NUR mit diesem JSON:
-{{"ist_ps4": true, "nur_teile": false, "andere_konsole": "", "stockbild": false, "mehrere_konsolen": false,
-  "variante": "FAT", "variante_sicher": false, "controller_schwarz": 0, "controller_farbig": 0,
-  "spiele_auf_fotos": 0, "defekt_verdacht": false,
-  "kurz": "was du siehst, max 15 Woerter, deutsch"}}"""
-
-
-def foto_pruefung(env, a, d):
-    key = env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_KEY")
-    if not key:
-        return None, "kein ANTHROPIC_API_KEY in .env"
-    inhalt = []
-    for i, u in enumerate(d.get("bilder") or [], 1):
-        b = bild_b64(u)
-        if b:
-            inhalt += [{"type": "text", "text": f"Foto {i}:"}, {"type": "image", "source": b}]
-    if not inhalt:
-        return None, "keine Fotos"
-    prompt = FOTO_PROMPT.format(titel=a["titel"], beschreibung=(d.get("beschreibung") or "")[:2000])
-    body = {"model": FOTO_MODELL, "max_tokens": 4000,
-            "messages": [{"role": "user", "content": inhalt + [{"type": "text", "text": prompt}]}]}
-    for versuch in range(3):
-        try:
-            r = requests.post("https://api.anthropic.com/v1/messages", json=body, timeout=120, headers={
-                "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-            if r.status_code in (400, 404) and body["model"] != FOTO_MODELL_ALT:
-                body["model"] = FOTO_MODELL_ALT
-                continue
-            if r.status_code in (429, 500, 529):
-                time.sleep(15 * (versuch + 1))
-                continue
-            if r.status_code != 200:
-                return None, f"Claude-Fehler {r.status_code}"
-            txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-            return json.loads(txt[txt.find("{"):txt.rfind("}") + 1]), "ok"
-        except Exception as e:
-            fehler = str(e)[:80]
-            time.sleep(5)
-    return None, "Claude nicht erreichbar " + (locals().get("fehler") or "")
-
-
-def wert_aus_fotos(j, titel, pl):
-    def n(k, mx):
-        try:
-            return max(0, min(int(j.get(k) or 0), mx))
-        except (TypeError, ValueError):
-            return 0
-    ja = lambda k: j.get(k) is True or str(j.get(k)).lower() == "true"
-    unsicher = ja("stockbild") or ja("mehrere_konsolen")
-    v = str(j.get("variante") or "FAT").lower()
-    if unsicher or not ja("variante_sicher"):
-        v = "fat"  # im Zweifel guenstigste Variante
-    var = "PS4 Pro" if "pro" in v else ("PS4 Slim" if "slim" in v else "PS4")
-    schwarz, farbig, spiele = n("controller_schwarz", 4), n("controller_farbig", 4), n("spiele_auf_fotos", 15)
-    if unsicher:  # Stock-/Fremdbilder: hoechstens 1 Controller, keine Spiele
-        schwarz, farbig, spiele = min(schwarz + farbig, 1), 0, 0
-    wert = (pl["console"][var] + schwarz * pl["controller"]["schwarz"] + farbig * pl["controller"]["farbig"]
-            + spiele * pl.get("game_flat_price", 3))
-    return var, schwarz + farbig, spiele, wert
 
 
 def detail(a):
@@ -714,18 +617,18 @@ def main():
         if not grund and andere:
             grund = f"keine PS4 ({andere.group(0)})"
         if not grund and not args.ohne_fotos:
-            j, info = foto_pruefung(env, a, d)
-            if j is None:
+            # Gemeinsame Foto-Pruefung (foto_check.py): Haiku, bei moeglichem Lead zusaetzlich Sonnet
+            key = env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_KEY")
+            e, info = foto_check.pruefe(d.get("bilder"), a["titel"], d.get("beschreibung") or "",
+                                        a["preis"], pl, min_marge, key)
+            if e is None:
                 grund = f"Fotopruefung nicht moeglich ({info})"
-            elif (j.get("ist_ps4") is False or str(j.get("ist_ps4")).lower() == "false"
-                  or j.get("nur_teile") is True):
-                grund = f"keine PS4 auf Fotos ({j.get('andere_konsole') or j.get('kurz') or ''})"[:80]
-            elif j.get("defekt_verdacht") is True:
-                grund = f"Defekt-Verdacht laut Fotos/Text ({j.get('kurz', '')})"[:80]
+            elif not e["ist_ps4"]:
+                grund = f"Fotos: {e['grund']} ({e.get('kurz', '')})"[:90]
             else:
-                var, ctrl, spiele, wert = wert_aus_fotos(j, a["titel"], pl)
-                a.update(variante=var, controller=ctrl, spiele=spiele, wert=wert, marge=wert - a["preis"],
-                         foto_info=j.get("kurz", ""))
+                a.update(variante=e["variante"], controller=e["controller"], spiele=e["spiele"],
+                         wert=e["wert"], marge=e["wert"] - a["preis"],
+                         foto_info=e.get("kurz", "") + (" [vorsichtig gerechnet]" if e.get("vorsichtig") else ""))
         if grund:
             fakes.append((a, grund))
         elif a["marge"] >= min_marge:
