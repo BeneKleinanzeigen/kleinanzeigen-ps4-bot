@@ -646,7 +646,8 @@ def einzel_test(ziel, env, min_marge=None):
         print("Inserat nicht gefunden. Bitte den kompletten Link aus dem Browser nehmen.")
         sys.exit(1)
     titel = A.text((re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S) or [None, ""])[1])
-    preis = A.zahl(A.text((re.search(r'id="viewad-price"[^>]*>(.*?)<', html, re.S) or [None, ""])[1])) or 0
+    preis = A.zahl(A.text((re.search(r'id="viewad-price"[^>]*>(.*?)</h2>', html, re.S) or [None, ""])[1])) \
+        or A.zahl((re.search(r'itemprop="price"\s+content="([\d.]+)', html) or [None, ""])[1]) or 0
     abholung = nur_abholung(html)
     mm = min_marge if min_marge is not None else mindest_marge(preis, abholung)
     urls = bild_urls(html)
@@ -685,8 +686,9 @@ def einzel_test(ziel, env, min_marge=None):
         e = kombiniere(erg[0], erg[1])
         a = dict(variante=e["variante"], teile=e.get("teile", []), fspiele=e.get("spiele", []),
                  sonstige=e.get("sonstige", 0))
-        print(f"\nENDERGEBNIS: {inhalt_text(a)}\nWert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR -> "
-              f"{'LEAD' if e['wert'] - preis >= mm else 'kein Lead'}")
+        urteil = "kein Preis erkannt (z.B. 'zu verschenken'/'VB ohne Zahl') -> kein Lead" if not preis else \
+            ("LEAD" if e["wert"] - preis >= mm else "kein Lead")
+        print(f"\nENDERGEBNIS: {inhalt_text(a)}\nWert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR -> {urteil}")
 
 
 def main():
