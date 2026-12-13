@@ -7,8 +7,8 @@ das noch nicht gesehen wurde, wird mit denselben Regeln wie die Wii-Alt-Suche ge
 (Konto >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
 Benes Preisliste und Margen) und bei einem Lead SOFORT per Telegram in die Gruppe geschickt.
 
-Laeuft per cron alle 3 Minuten (siehe wii_live_einrichten.sh):
-    */3 * * * * cd /root/ps4bot && flock -n /tmp/wii_live.lock python3 wii_live.py >> wii_live.log 2>&1
+Laeuft per cron jede Minute (siehe wii_live_einrichten.sh):
+    * * * * * cd /root/ps4bot && flock -n /tmp/wii_live.lock python3 wii_live.py >> wii_live.log 2>&1
 
 Beim allerersten Lauf werden nur die vorhandenen Inserate gemerkt (keine Flut alter Meldungen).
 Test ohne Telegram:  python3 wii_live.py --test
