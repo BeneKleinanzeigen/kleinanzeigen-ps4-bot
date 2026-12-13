@@ -673,9 +673,9 @@ REFERENZ = []
 
 # Mindestmarge laut Bene (13.12.): unter 60 EUR -> 20, ab 60 -> 25, ab 100 -> 30, "Nur Abholung" -> 35
 def mindest_marge(preis, nur_abholung):
-    """Bene 13.12. abends: 18 EUR fuer alle Preise (Spielraum zum Handeln); Nur Abholung weiter 35."""
+    """Bene 13.12. abends: 18 EUR fuer alle Preise (Spielraum zum Handeln); Nur Abholung 25 (Bene 13.12. 18:47)."""
     if nur_abholung:
-        return 35
+        return 25
     return 18
 
 
