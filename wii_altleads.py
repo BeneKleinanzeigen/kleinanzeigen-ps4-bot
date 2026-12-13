@@ -42,7 +42,7 @@ SPIELE = [
     (r"wii\s*sports?\s*(\+|und|&)\s*(wii\s*sports?\s*)?resorts?", "Wii Sports + Resort", 10),
     (r"(wii\s*)?sports?\s*resorts?", "Wii Sports Resort", 8),
     (r"wii\s*sports?(?!\s*resort)", "Wii Sports", 8),
-    (r"wii\s*fit[^.,\n]{0,25}board|balance\s*board", "Wii Fit + Board", 15),
+    (r"balance\s*-?\s*board|wii\s*fit[^.,\n]{0,25}board", "Balance Board", 15),  # Wii-Fit-Spiel selbst = sonstiges
     (r"mario\s*kart", "Mario Kart", 20),
     (r"(new\s*)?super\s*mario\s*bro", "Mario Bros", 10),
     (r"wii\s*party", "Wii Party", 15),
@@ -182,7 +182,7 @@ AUSSEHEN = {  # Hilfe fuer die KI: so sehen Cover/Discs aus
     "Wii Sports": "Wii Sports: weisses/hellblaues Cover mit Tennis-/Bowling-Szene, oft nur Papierhuelle (lag der Wii bei)",
     "Wii Sports Resort": "Wii Sports Resort: Insel/Meer, Jetski/Schwertkampf, oft mit MotionPlus-Adapter",
     "Wii Sports + Resort": "Wii Sports + Wii Sports Resort auf EINER Disc (Bundle-Version)",
-    "Wii Fit + Board": "Wii Fit / Wii Fit Plus: weisses Cover mit Balance Board; das Board selbst ist eine weisse flache Waage",
+    "Balance Board": "das weisse flache Board zum Draufstellen (wie eine Waage), je Board 1x. Die Spiele Wii Fit / Wii Fit Plus sind NICHT das Board",
     "Wii Party": "Wii Party: bunte Mii-Figuren, viele kleine Spielfiguren",
     "Mario Galaxy": "Super Mario Galaxy 1 oder 2: Mario fliegt im Weltall, Sterne, Planeten",
     "Mario Allstars": "Super Mario All-Stars 25-Jahre-Edition: rote Box mit Mario, Booklet + Soundtrack-CD",
@@ -238,8 +238,8 @@ Leere Huellen ohne Disc, Anleitungen, Spiele anderer Konsolen: nicht zaehlen.
 
 ZUBEHOER (zubehoer_liste, genaue Namen): Lenkrad (je Stueck), Mikrofon, Matte, Skateboard,
 HDMI Adapter, MotionPlus Adapter (lose ODER auf eine Remote gesteckt, je Stueck).
-Balance Board: GENAU EINMAL "Wii Fit + Board" in spiele_liste pro Board, egal ob die Wii-Fit-Huelle
-dabei ist (Board + Wii-Fit-Spiel zusammen = 1x "Wii Fit + Board").
+Balance Board (das weisse Board selbst): je Board 1x "Balance Board" in zubehoer_liste.
+Die Spiele "Wii Fit" und "Wii Fit Plus" sind normale sonstige Spiele (spiele_sonstige), nicht das Board.
 
 Beschreibe JEDES Foto einzeln (Foto 1, Foto 2, ...). Zahlen = was auf DIESEM Foto zu sehen ist.
 echtes_foto = false bei Werbe-/Katalog-/Internetbildern.
@@ -378,7 +378,7 @@ def frage(modell, bilder, key, zoom_nr=()):
                            {"type": "image", "source": z}]
                 gezoomt = True
     spiele = "\n".join(f"- \"{n}\": {AUSSEHEN.get(n, '')}" for n in SPIEL_PREIS
-                       if n not in ("Lenkrad", "Mikrofon", "Matte", "Skateboard", "HDMI Adapter",
+                       if n not in ("Balance Board", "Lenkrad", "Mikrofon", "Matte", "Skateboard", "HDMI Adapter",
                                     "MotionPlus Adapter", "Zumba + Guertel"))
     prompt = PROMPT.format(spiele=spiele + "\n- \"Zumba + Guertel\": Zumba-Spiel mit Fitness-Guertel")
     if gezoomt:
@@ -457,7 +457,7 @@ def bewerte(j):
     spiele = []   # Name je Foto zaehlen, Maximum ueber die Fotos (2 Lenkraeder = 2)
     for name in SPIEL_PREIS:
         n = max(((f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or [])).count(name) for f in echte)
-        spiele += [name] * min(n, 1 if name == "Wii Fit + Board" else 6)  # Board + Huelle = 1x
+        spiele += [name] * min(n, 6)
     if "Wii Sports + Resort" in spiele:   # Kombi-Disc: Einzeltitel sind dieselbe Disc
         spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")]
     if "Zumba + Guertel" in spiele and "Zumba" in spiele:
@@ -569,7 +569,7 @@ WIKI_TITEL = {
     "Mario Bros": ["New Super Mario Bros. Wii", "de:New Super Mario Bros. Wii"],
     "Wii Sports": ["Wii Sports"],
     "Wii Sports Resort": ["Wii Sports Resort"],
-    "Wii Fit + Board": ["Wii Fit", "Wii Fit Plus", "Wii Balance Board"],
+    "Balance Board": ["Wii Balance Board"],
     "Wii Party": ["Wii Party"],
     "Mario Galaxy": ["Super Mario Galaxy", "Super Mario Galaxy 2"],
     "Mario Allstars": ["Super Mario All-Stars"],
@@ -645,6 +645,8 @@ def referenz_bloecke():
         if not typ or len(daten) > 3_500_000:
             continue
         name = datei.rsplit(".", 1)[0].split("__")[0]
+        if name == "Wii Fit + Board":   # alte Dateien: Wii-Fit-Cover sind jetzt "sonstige Spiele"
+            continue
         bloecke += [{"type": "text", "text": f"Referenz: {name}"},
                     {"type": "image", "source": {"type": "base64", "media_type": typ,
                                                  "data": base64.b64encode(daten).decode()}}]
