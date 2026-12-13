@@ -168,7 +168,7 @@ def schaetze_wert(titel, beschr):
 MODELL_SCHNELL = "claude-haiku-5-5"   # Vorpruefung fuer jedes Inserat
 MODELL_GENAU = "claude-opus-5-5"      # genaue Pruefung, nur wenn ein Lead moeglich ist
 ERSATZ = {"claude-haiku-5-5": "claude-haiku-4-5-20251001", "claude-opus-5-5": "claude-sonnet-5-5"}
-PUFFER_VORPRUEFUNG = 20   # Haiku uebersieht eher Spiele -> grosszuegig an die genaue Pruefung geben
+PUFFER_VORPRUEFUNG = 30   # Haiku uebersieht eher Spiele -> grosszuegig an die genaue Pruefung geben
 MAX_BILDER = 15
 CTRL_PREIS = {  # Feld pro Foto -> Benes Preis
     "wiimote_original": 8.5, "wiimote_motionplus": 14.0, "wiimote_special": 25.0,
@@ -555,7 +555,9 @@ def pruefe(urls, preis, min_marge, key):
     if j2 is None:
         return None, "genaue Pruefung fehlgeschlagen: " + m2
     genau = bewerte(j2)
-    erg = genau if genau["grund"] else kombiniere(schnell, genau)
+    # Opus sieht die vergroesserten Ausschnitte und erkennt die Logos deutlich besser als Haiku
+    # (Tests 13.12.): Opus-Ergebnis zaehlt, Haiku ist nur die Vorauswahl.
+    erg = genau
     erg["modell"] = f"{m1} + {m2}"
     return erg, f"{len(bilder)} Fotos"
 
@@ -753,12 +755,12 @@ def einzel_test(ziel, env, min_marge=None):
         a = dict(variante=e["variante"], teile=e.get("teile", []), fspiele=e.get("spiele", []),
                  sonstige=e.get("sonstige", 0))
         print(f"  -> {e['grund'] or ''} {inhalt_text(a)} | Wert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR")
-    if len(erg) == 2 and not erg[1]["grund"] and erg[0]["variante"] != "keine Konsole":
-        e = kombiniere(erg[0], erg[1])
+    if len(erg) == 2:
+        e = erg[1]
         a = dict(variante=e["variante"], teile=e.get("teile", []), fspiele=e.get("spiele", []),
                  sonstige=e.get("sonstige", 0))
         urteil = "kein Preis erkannt (z.B. 'zu verschenken'/'VB ohne Zahl') -> kein Lead" if not preis else \
-            ("LEAD" if e["wert"] - preis >= mm else "kein Lead")
+            (f"kein Lead ({e['grund']})" if e.get("grund") else "LEAD" if e["wert"] - preis >= mm else "kein Lead")
         print(f"\nENDERGEBNIS: {inhalt_text(a)}\nWert {e['wert']:g} EUR | Marge {e['wert'] - preis:g} EUR -> {urteil}")
 
 
