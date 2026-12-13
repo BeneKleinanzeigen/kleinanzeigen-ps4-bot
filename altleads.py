@@ -24,6 +24,8 @@ from datetime import datetime, timedelta
 
 import requests
 
+import foto_check
+
 BASE = "https://www.kleinanzeigen.de"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -37,7 +39,7 @@ SCHLECHTE_WOERTER = [
     "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille", "vr set", "vr-set",
     "playstation vr", "psvr", "ps vr", "kamera", "lenkrad", "headset", "ladestation",
 ]
-ZUBEHOER = ["controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
+ZUBEHOER = ["steuerpult", "gehäuse", "gehaeuse", "abdeckung", "faceplate", "cover", "controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
             "kabel", "fernbedienung", "stand", "lüfter"]
 KONSOLE = ["konsole", "slim", "ps4 pro", "playstation 4 pro", "bundle"]
 KONSOLE_PFLICHT = re.compile(r"ps\s?4|playstation\s?4|playstation|konsole")
@@ -237,6 +239,25 @@ def parse_suche(html):
 
 DETAIL_CACHE = {}
 
+# ---- Foto-Pruefung (gleiche Regeln wie der Live-Bot) -------------------------
+MAX_FOTOS = 8
+
+
+def bild_urls(html):
+    """Nur Bilder der Galerie (nicht 'aehnliche Anzeigen' weiter unten)."""
+    html = html or ""
+    start, ende = html.find("galleryimage"), html.find("viewad-description")
+    if 0 <= start < ende:
+        html = html[start:ende]
+    elif ende > 0:
+        html = html[:ende]
+    urls, gesehen = [], set()
+    for m in re.finditer(r"(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+)", html):
+        if m.group(1) not in gesehen:
+            gesehen.add(m.group(1))
+            urls.append(m.group(1) + "?rule=$_59.JPG")
+    return urls[:MAX_FOTOS]
+
 
 def detail(a):
     """Anzeige oeffnen (mit Zwischenspeicher, damit nichts doppelt geladen wird)"""
@@ -260,6 +281,7 @@ def parse_detail(html):
         or datum((re.search(r"icon-calendar[^>]*>\s*</i>\s*<span>([^<]+)</span>", html) or [None, ""])[1]),
         "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
         "anzahl_controller": int(m_anz.group(1)) if m_anz else None,
+        "bilder": bild_urls(html),
         "art": m_art.group(1) if m_art else "",
         "gemerkt": gemerkt(html),
         "sicher": sicher_bezahlen(html),
@@ -412,7 +434,7 @@ def main():
     ap.add_argument("--min-preis", type=int, default=25)
     ap.add_argument("--max-preis", type=int, default=170)
     ap.add_argument("--min-marge", type=int, default=None,
-                    help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
+                    help="Standard: margin_threshold aus pricelist.json (meist 30)")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
@@ -420,6 +442,7 @@ def main():
     ap.add_argument("--ohne-sicher", action="store_true", help="auch Inserate ohne Sicher bezahlen")
     ap.add_argument("--von", default="", help="Inseratdatum ab, z.B. 30.11.")
     ap.add_argument("--bis", default="", help="Inseratdatum bis, z.B. 06.12.")
+    ap.add_argument("--ohne-fotos", action="store_true", help="Foto-Pruefung auslassen (nicht empfohlen)")
     ap.add_argument("--test", action="store_true",
                     help="kleiner Probelauf: 1 Suchbegriff, wenige Seiten, max. 15 Inserate im Detail")
     ap.add_argument("--html-check", action="store_true", help="zeigt Seitenaufbau fuer Claude")
@@ -459,7 +482,9 @@ def main():
     print(f"Rechne mit: Fat {pl['console']['PS4']} EUR, Slim {pl['console']['PS4 Slim']} EUR, "
           f"Pro {pl['console']['PS4 Pro']} EUR, Controller {pl['controller']['schwarz']} EUR, "
           f"Spiel {pl.get('game_flat_price', 3)} EUR")
-    min_marge = args.min_marge if args.min_marge is not None else 0
+    # Mindestmarge wie beim Live-Bot (margin_threshold aus pricelist.json, Standard 30)
+    min_marge = args.min_marge if args.min_marge is not None else int(pl.get("margin_threshold", 30))
+    print(f"Mindestmarge: {min_marge} EUR")
     jetzt = datetime.now()
 
     print(f"Suche PS4-Inserate {args.min_preis}-{args.max_preis} EUR "
@@ -549,6 +574,9 @@ def main():
 
     if args.test:
         vorab = vorab[:15]
+    env = lade_env()
+    if not args.ohne_fotos and not (env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_KEY")):
+        print("ACHTUNG: kein ANTHROPIC_API_KEY in .env -> Foto-Pruefung nicht moeglich, es gibt keine Leads.")
     leads, fakes = [], []
     for i, a in enumerate(vorab, 1):
         d = detail(a)
@@ -570,8 +598,6 @@ def main():
                                   r"strom\s?kabel|netzteil", alles)
         if d.get("art") and not d["art"].lower().startswith("konsole"):
             grund = f"keine Konsole (Art: {d['art']})"
-        elif not konsole_beleg:
-            grund = "wohl nur Controller/Zubehoer"
         elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
@@ -586,6 +612,23 @@ def main():
             grund = "ausserhalb Zeitraum"
         elif not (von or bis) and a["online_seit"] and (jetzt - a["online_seit"]).days < args.min_alter:
             grund = "zu neu"
+        andere = re.search(r"\b(ps\s?[1235]|playstation\s?[1235]|ps\s?vita|xbox|switch|wii|nintendo)\b",
+                           a["titel"].lower())
+        if not grund and andere:
+            grund = f"keine PS4 ({andere.group(0)})"
+        if not grund and not args.ohne_fotos:
+            # Gemeinsame Foto-Pruefung (foto_check.py): Haiku, bei moeglichem Lead zusaetzlich Sonnet
+            key = env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_KEY")
+            e, info = foto_check.pruefe(d.get("bilder"), a["titel"], d.get("beschreibung") or "",
+                                        a["preis"], pl, min_marge, key)
+            if e is None:
+                grund = f"Fotopruefung nicht moeglich ({info})"
+            elif not e["ist_ps4"]:
+                grund = f"Fotos: {e['grund']} ({e.get('kurz', '')})"[:90]
+            else:
+                a.update(variante=e["variante"], controller=e["controller"], spiele=e["spiele"],
+                         wert=e["wert"], marge=e["wert"] - a["preis"],
+                         foto_info=e.get("kurz", "") + (" [vorsichtig gerechnet]" if e.get("vorsichtig") else ""))
         if grund:
             fakes.append((a, grund))
         elif a["marge"] >= min_marge:
@@ -604,6 +647,7 @@ def main():
             f"{a['preis']} EUR{gesenkt} | {a['variante']}, {a['controller']} Contr."
             f"{', ' + str(a['spiele']) + ' Spiele' if a['spiele'] else ''} | Wert ~{a['wert']} | "
             f"Marge ~{a['marge']}\n{a['titel'][:70]}\n{a['ort']} | online seit {seit} | "
+            f"Fotos: {a.get('foto_info', '-')}\n"
             f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
