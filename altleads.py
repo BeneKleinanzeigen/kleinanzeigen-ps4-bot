@@ -205,6 +205,8 @@ def detail(a):
 def parse_detail(html):
     t = text(html)
     m_aktiv = re.search(r"Aktiv seit (\d{2}\.\d{2}\.\d{4})", t)
+    m_anz = re.search(r"Anzahl\s+(?:der\s+)?Controller\s*:?\s*(\d+)", t)
+    m_art = re.search(r"\bArt\s*:?\s*(Konsolen?|Zubeh\w+|Controller|Spiele|Sonstige\w*)", t)
     m_extra = re.search(r'id="viewad-extra-info"(.*?)</div>\s*</div>', html, re.S)
     m_beschr = re.search(r'id="viewad-description-text"[^>]*>(.*?)</p>', html, re.S)
     return {
@@ -212,6 +214,8 @@ def parse_detail(html):
         "online_seit": (datum(text(m_extra.group(1))) if m_extra else None)
         or datum((re.search(r"icon-calendar[^>]*>\s*</i>\s*<span>([^<]+)</span>", html) or [None, ""])[1]),
         "beschreibung": text(m_beschr.group(1)) if m_beschr else "",
+        "anzahl_controller": int(m_anz.group(1)) if m_anz else None,
+        "art": m_art.group(1) if m_art else "",
         "gemerkt": gemerkt(html),
         "sicher": sicher_bezahlen(html),
         "zufriedenheit": ("TOP Zufriedenheit" in t) or ("Sehr freundlich" in t),
@@ -293,7 +297,34 @@ def besucher(ad_id):
         return None
 
 
-def schaetze_wert(titel, beschr, pl):
+ZAHLWORT = {"ein": 1, "einem": 1, "einen": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4}
+KEIN_CTRL = re.compile(r"(ohne|kein|keine|keinen)\W+((original\w*|ps4|sony|dualshock|passende\w*|zugeh\w+)\W+){0,2}"
+                       r"(controller|gamepad|dualshock)|controller\W+(\w+\W+){0,2}"
+                       r"(fehlt|fehlen|nicht\s+(dabei|enthalten|inklusive|inkl))|nur\s+(die\s+)?konsole")
+NACHBAU = re.compile(r"nicht\s+original|nachbau|kompatibel|drittanbieter|third\s*party|no\s*name|fake|china")
+
+
+def controller_anzahl(t, anzahl_feld):
+    """Wie viele ORIGINAL-Controller sind dabei? Im Zweifel 0 (lieber vorsichtig rechnen)."""
+    if KEIN_CTRL.search(t):
+        return 0
+    if anzahl_feld is not None:
+        n = anzahl_feld
+    else:
+        m = re.search(r"(\d|ein|einem|einen|eins|zwei|drei|vier)\s*(x\s*)?(original\w*\s+|sony\s+|ps4\s+|"
+                      r"dualshock\s*4?\s+|wireless\s+)*(controller|dualshock|gamepad|kontroller)", t)
+        if m:
+            n = int(m.group(1)) if m.group(1).isdigit() else ZAHLWORT[m.group(1)]
+        elif re.search(r"(mit|inkl\w*\.?|plus|\+|und|&)\s*(original\w*\s+|sony\s+|ps4\s+)*(controller|dualshock|gamepad)", t):
+            n = 1
+        else:
+            n = 0
+    if n and NACHBAU.search(t):
+        return 0
+    return max(0, min(n, 4))
+
+
+def schaetze_wert(titel, beschr, pl, anzahl_feld=None):
     t = (titel + " " + beschr).lower()
     tl, bl = titel.lower(), beschr.lower()
     pro_re = r"(ps4|playstation\s*4)\s*pro\b"
@@ -311,11 +342,7 @@ def schaetze_wert(titel, beschr, pl):
     else:
         var = "PS4"
     wert = pl["console"][var]
-    m = re.search(r"(\d)\s*(x\s*)?controller", t)
-    ctrl = int(m.group(1)) if m else (2 if "2 controller" in t or "zwei controller" in t else 1)
-    ctrl = max(0, min(ctrl, 4))
-    if "ohne controller" in t:
-        ctrl = 0
+    ctrl = controller_anzahl(t, anzahl_feld)
     wert += ctrl * pl["controller"]["schwarz"]
     m = re.search(r"(\d{1,2})\s*spiele", t)
     spiele = int(m.group(1)) if m else 0
@@ -484,13 +511,22 @@ def main():
         lerne(a, d)
         a.update(d)
         a["besucher"] = besucher(a["id"])
-        var, ctrl, spiele, wert = schaetze_wert(a["titel"], d["beschreibung"], pl)
+        var, ctrl, spiele, wert = schaetze_wert(a["titel"], d["beschreibung"], pl, d.get("anzahl_controller"))
         a.update(variante=var, controller=ctrl, spiele=spiele, wert=wert,
                  marge=wert - a["preis"])
         bes = d["beschreibung"].lower()
 
         grund = None
-        if d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
+        alles = (a["titel"] + " " + d["beschreibung"]).lower()
+        konsole_beleg = re.search(r"konsole|\d+\s?(gb|tb)\b|slim|ps4\s*pro|cuh-|festplatte|hdmi|netz\s?kabel|"
+                                  r"strom\s?kabel|netzteil", alles)
+        if d.get("art") and not d["art"].lower().startswith("konsole"):
+            grund = f"keine Konsole (Art: {d['art']})"
+        elif not konsole_beleg:
+            grund = "wohl nur Controller/Zubehoer"
+        elif ctrl == 0:
+            grund = "ohne (Original-)Controller"
+        elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < MIN_KONTO_TAGE:
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > MAX_GEMERKT:
             grund = f"{d['gemerkt']}x gemerkt"
@@ -525,9 +561,11 @@ def main():
             f"Konto seit {konto} | {a.get('gemerkt') if a.get('gemerkt') is not None else '?'}x gemerkt | {a.get('besucher') or '?'} Aufrufe\n{a['url']}\n")
     ausgabe = "\n".join(zeilen)
     print("\n" + "=" * 60 + "\n" + ausgabe)
-    print(f"Aussortiert als Fake/Defekt: {len(fakes)}")
+    from collections import Counter
+    print(f"Aussortiert: {len(fakes)}  ->  {dict(Counter(g if not g.startswith('Konto') else 'Konto neu' for _, g in fakes))}")
     for a, g in fakes:
-        if g in ("kein Sicher bezahlen", "ausserhalb Zeitraum"):
+        if g in ("kein Sicher bezahlen", "ausserhalb Zeitraum", "ohne (Original-)Controller",
+                 "wohl nur Controller/Zubehoer") or g.startswith("keine Konsole"):
             continue
         print(f"  - {a['preis']} EUR {a['titel'][:45]} -> {g}")
 
