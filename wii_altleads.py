@@ -213,8 +213,11 @@ CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
   auf dem Foto wirklich zu erkennen ist!
 - wiimote_motionplus: Original Wii Remote Plus: unter dem "Wii"-Logo ein kleiner BOGEN bzw. die
   Aufschrift "MotionPlus". Oder Original mit aufgestecktem MotionPlus-Adapter (Verlaengerung unten).
-  Farbige Remotes (rot, schwarz, blau, pink ...) sind NICHT automatisch Nachbauten: Nintendo hat
-  viele Farben gebaut. Entscheidend ist nur das Wii-Logo bzw. die Aufschrift "Wii MotionPlus".
+  Farbe allein sagt nichts (Nintendo hat auch schwarze, rote, blaue, pinke Remotes gebaut).
+  ACHTUNG Nachbauten: Viele Noname-Remotes haben einen grossen Aufdruck "Motion Plus" / "MotionPlus"
+  (oft vorne oder an der Seite, eigene Schrift, manchmal bunt), aber KEIN echtes kleines Wii-Logo
+  unten. Ein Aufdruck "Motion Plus" allein beweist NICHTS. Original nur mit dem echten Wii-Logo
+  (Nintendo-Schrift "Wii", beim Remote Plus mit kleinem Bogen darunter).
 - wiimote_special: Original-Sondermodell mit Wii-Logo (Mario-rot mit Muster, Zelda-gold, Luigi, Pikachu ...).
 - wiimote_ohne_logo: jede Wii-Fernbedienung, bei der das Wii-Logo NICHT zu sehen ist (Nachbau,
   verdeckt, zu unscharf, zu weit weg). Im Zweifel IMMER hierhin.
