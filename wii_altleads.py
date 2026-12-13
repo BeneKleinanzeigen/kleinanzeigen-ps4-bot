@@ -394,11 +394,13 @@ def referenz_bloecke():
 REFERENZ = []
 
 
-# Mindestmarge laut Bene (13.12.): Preis bis 60 EUR -> 20, ueber 60 EUR -> 30, "Nur Abholung" -> 35
+# Mindestmarge laut Bene (13.12.): unter 60 EUR -> 20, ab 60 -> 25, ab 100 -> 30, "Nur Abholung" -> 35
 def mindest_marge(preis, nur_abholung):
     if nur_abholung:
         return 35
-    return 20 if preis <= 60 else 30
+    if preis >= 100:
+        return 30
+    return 25 if preis >= 60 else 20
 
 
 # Bei der Wii zahlt Bene auch per Ueberweisung -> das ist kein Warnzeichen
@@ -424,7 +426,7 @@ def main():
     ap.add_argument("--min-preis", type=int, default=10)
     ap.add_argument("--max-preis", type=int, default=200)
     ap.add_argument("--min-marge", type=float, default=None,
-                    help="feste Mindestmarge; Standard: 20 (bis 60 EUR) / 30 (ab 60) / 35 (Nur Abholung)")
+                    help="feste Mindestmarge; Standard: 20 (unter 60 EUR) / 25 (ab 60) / 30 (ab 100) / 35 (Nur Abholung)")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
