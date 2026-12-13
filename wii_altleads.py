@@ -52,7 +52,7 @@ SPIELE = [
     (r"mario\s*party\s*8", "Mario Party 8", 12),
     (r"mario\s*party\s*9", "Mario Party 9", 18),
     (r"animal\s*crossing", "Animal Crossing", 7),
-    (r"olympische", "Olympische Spiele", 6),
+    (r"olympische", "Olympische Spiele", 8),
     (r"donkey\s*kong", "Donkey Kong", 7),
     (r"zelda", "Zelda", 8),
     (r"just\s*dance", "Just Dance", 2),
