@@ -37,7 +37,8 @@ SCHLECHTE_WOERTER = [
     "defekt", "bastler", "ersatzteil", "suche", "tausch", "kaufe", "ankauf",
     "nur controller", "nur spiel", "gehäuse", "gehaeuse", "kaputt", "reparatur",
     "ps5", "playstation 5", "xbox", "switch", "ps3", "vr brille", "vr set", "vr-set",
-    "playstation vr", "psvr", "ps vr", "kamera", "lenkrad", "headset", "ladestation",
+    "playstation vr", "psvr", "ps vr", "kamera", "camera", "lenkrad", "headset", "ladestation",
+    "nacon", "scuf", "revolution", "ladekabel", "dockingstation", "halterung", "aufkleber", "skin",
 ]
 ZUBEHOER = ["steuerpult", "gehäuse", "gehaeuse", "abdeckung", "faceplate", "cover", "controller", "dualshock", "festplatte", "hdd", "ssd", "spiel", "game", "netzteil",
             "kabel", "fernbedienung", "stand", "lüfter"]
@@ -244,26 +245,52 @@ MAX_FOTOS = 8
 
 
 def bild_urls(html):
-    """Nur Bilder der Galerie (nicht 'aehnliche Anzeigen' weiter unten)."""
+    """NUR die Fotos dieses Inserats (Galerie). Nie die Bilder von 'aehnlichen Anzeigen'.
+    Wird die Galerie nicht gefunden, nur das Hauptfoto (og:image) nehmen."""
     html = html or ""
     start, ende = html.find("galleryimage"), html.find("viewad-description")
-    if 0 <= start < ende:
-        html = html[start:ende]
-    elif ende > 0:
-        html = html[:ende]
     urls, gesehen = [], set()
-    for m in re.finditer(r"(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+)", html):
-        if m.group(1) not in gesehen:
-            gesehen.add(m.group(1))
-            urls.append(m.group(1) + "?rule=$_59.JPG")
+    if 0 <= start < ende:
+        for m in re.finditer(r"(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/[0-9a-f/\-]+)",
+                             html[start:ende]):
+            if m.group(1) not in gesehen:
+                gesehen.add(m.group(1))
+                urls.append(m.group(1) + "?rule=$_59.JPG")
+    m_og = re.search(r'property="og:image"\s+content="(https://img\.kleinanzeigen\.de/api/v1/prod-ads/images/'
+                     r'[0-9a-f/\-]+)', html)
+    if m_og:
+        haupt = m_og.group(1) + "?rule=$_59.JPG"
+        if not urls:
+            urls = [haupt]
+        elif haupt not in urls:
+            return [haupt]  # Galerie passt nicht zum Hauptfoto -> lieber nur das Hauptfoto
     return urls[:MAX_FOTOS]
+
+
+def hole_detail(url):
+    """Inseratseite OHNE Cookies laden (wie beim Einzeltest), damit immer die normale Seite kommt."""
+    for i in range(2):
+        try:
+            r = requests.get(url, timeout=25, headers={"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"})
+        except requests.RequestException as e:
+            print("  ! Netzwerkfehler:", e)
+            time.sleep(5)
+            continue
+        if r.status_code in (403, 429):
+            raise Geblockt(r.status_code)
+        if r.status_code == 200 and "viewad-description" in r.text:
+            return r.text
+        time.sleep(3)
+    return None
 
 
 def detail(a):
     """Anzeige oeffnen (mit Zwischenspeicher, damit nichts doppelt geladen wird)"""
     if a["id"] not in DETAIL_CACHE:
-        html = hole(a["url"])
+        html = hole_detail(a["url"])
         time.sleep(2)
+        if html and a["id"] not in html:
+            html = None  # falsche Seite erwischt -> Inserat auslassen
         DETAIL_CACHE[a["id"]] = parse_detail(html) if html else None
     return DETAIL_CACHE[a["id"]]
 
@@ -545,6 +572,10 @@ def main():
         if any(w in tl for w in SCHLECHTE_WOERTER):
             raus["Titel passt nicht"] += 1
             continue
+        if re.search(r"\b(f(ü|ue)r|fuer)\s+(die\s+|eine\s+)?(sony\s+)?(ps\s?4|playstation)", tl) and not \
+                any(w in tl for w in ("konsole", "slim", "500gb", "1tb", "500 gb", "1 tb")):
+            raus["Titel passt nicht"] += 1  # "... fuer PS4" = Zubehoer
+            continue
         if not KONSOLE_PFLICHT.search(tl) or (
                 any(w in tl for w in ZUBEHOER) and not any(w in tl for w in KONSOLE)
                 and not re.search(r"(ps4|playstation\s?4)\s*(\+|mit|inkl|&|und)", tl)
@@ -635,6 +666,9 @@ def main():
             leads.append(a)
         print(f"  [{i}/{len(vorab)}] {a['preis']} EUR  {a['titel'][:50]}  -> "
               f"{grund or ('LEAD' if a['marge'] >= min_marge else 'zu teuer')}")
+        if not grund and a["marge"] >= min_marge:
+            print(f"     LEAD: {a['variante']}, {a['controller']} Contr., {a['spiele']} Spiele, Wert {a['wert']}, "
+                  f"Marge {a['marge']} | {a['url']}\n     Fotos: {a.get('foto_info', '')}", flush=True)
 
     # Sicher bezahlen: nur filtern, wenn die Erkennung ueberhaupt irgendwo greift
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))

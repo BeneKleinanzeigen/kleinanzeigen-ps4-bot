@@ -538,7 +538,7 @@ def main():
     leads, fakes = [], []
     analysen = 0
     for i, a in enumerate(vorab, 1):
-        html = A.hole(a["url"])
+        html = A.hole_detail(a["url"])
         A.time.sleep(2)
         d = A.parse_detail(html) if html else None
         if not d:
