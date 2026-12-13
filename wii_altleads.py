@@ -211,14 +211,15 @@ CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
 - wiimote_original: Original Wii Remote. Erkennbar am "Wii"-Logo unten auf der Vorderseite
   (kleiner grauer/schwarzer Schriftzug "Wii" unter den Tasten 1 und 2). NUR wenn das Wii-Logo
   auf dem Foto wirklich zu erkennen ist!
-- wiimote_motionplus: Original mit Aufschrift "Wii MotionPlus" unten (Wii Remote Plus) bzw. Original
-  mit aufgestecktem MotionPlus-Adapter, Wii-Logo erkennbar.
+- wiimote_motionplus: Original Wii Remote Plus: unter dem "Wii"-Logo ein kleiner BOGEN bzw. die
+  Aufschrift "MotionPlus". Oder Original mit aufgestecktem MotionPlus-Adapter (Verlaengerung unten).
   Farbige Remotes (rot, schwarz, blau, pink ...) sind NICHT automatisch Nachbauten: Nintendo hat
   viele Farben gebaut. Entscheidend ist nur das Wii-Logo bzw. die Aufschrift "Wii MotionPlus".
 - wiimote_special: Original-Sondermodell mit Wii-Logo (Mario-rot mit Muster, Zelda-gold, Luigi, Pikachu ...).
 - wiimote_ohne_logo: jede Wii-Fernbedienung, bei der das Wii-Logo NICHT zu sehen ist (Nachbau,
   verdeckt, zu unscharf, zu weit weg). Im Zweifel IMMER hierhin.
-- nunchuk_original (Nintendo-Logo/typische matte Form) / nunchuk_nachbau (sonst, im Zweifel nachbau).
+- nunchuk_original: Nunchuk in normaler Nintendo-Form (rundlich, weiss oder schwarz, C- und Z-Taste).
+  nunchuk_nachbau nur, wenn er KLAR anders aussieht (andere Form, kabellos mit Empfaenger, bunt/billig).
 - classic_klein: Original Classic Controller ohne Griffe. classic_gross: Classic Controller Pro mit Griffen.
 - wiiu_pro: Original Wii U Pro Controller. wiiu_pro_nachbau: Nachbau davon.
 - gamepad: Wii-U-Gamepad (Tablet mit Bildschirm), Anzahl.
@@ -309,14 +310,71 @@ def bild_b64(url):
     return None
 
 
-def frage(modell, bilder, key):
+def zoom_bilder(b, n=2):
+    """Foto in 2x2 vergroesserte Ausschnitte teilen (fuer Wii-Logos auf den Remotes).
+    Braucht Pillow (python3-pil). Ohne Pillow: keine Ausschnitte."""
+    try:
+        import io
+        from PIL import Image
+        img = Image.open(io.BytesIO(base64.b64decode(b["data"]))).convert("RGB")
+    except Exception:
+        return []
+    w, h = img.size
+    if max(w, h) < 900:
+        return []
+    teile, namen = [], ["oben links", "oben rechts", "unten links", "unten rechts"]
+    ue = 0.12  # Ueberlappung, damit nichts genau an der Schnittkante liegt
+    for zeile in range(n):
+        for spalte in range(n):
+            box = (int(max(0, (spalte / n - ue) * w)), int(max(0, (zeile / n - ue) * h)),
+                   int(min(w, ((spalte + 1) / n + ue) * w)), int(min(h, ((zeile + 1) / n + ue) * h)))
+            stueck = img.crop(box)
+            stueck.thumbnail((1568, 1568))
+            puffer = io.BytesIO()
+            stueck.save(puffer, "JPEG", quality=90)
+            teile.append((namen[zeile * n + spalte], {"type": "base64", "media_type": "image/jpeg",
+                                                      "data": base64.b64encode(puffer.getvalue()).decode()}))
+    return teile
+
+
+def pillow_da():
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
+def controller_fotos(j, max_fotos=4):
+    """Nummern der Fotos mit den meisten Controllern (dort lohnt sich die Vergroesserung)."""
+    felder = list(CTRL_PREIS)
+    wertung = []
+    for f in (j or {}).get("fotos") or []:
+        if isinstance(f, dict):
+            n = sum(_z(f.get(k)) for k in felder)
+            if n:
+                wertung.append((n, _z(f.get("nr"), 99)))
+    return [nr for _, nr in sorted(wertung, reverse=True)[:max_fotos]]
+
+
+ZOOM_HINWEIS = ("Zu manchen Fotos folgen VERGROESSERTE AUSSCHNITTE desselben Fotos. Sie dienen nur dazu, "
+                "Wii-Logos und Aufschriften besser zu erkennen. Zaehle nichts zusaetzlich: alles, was du in "
+                "einem Ausschnitt siehst, gehoert zum Eintrag des Fotos, aus dem er stammt.")
+
+
+def frage(modell, bilder, key, zoom_nr=()):
     inhalt = list(REFERENZ)
+    gezoomt = False
     for i, b in enumerate(bilder, 1):
         inhalt += [{"type": "text", "text": f"Foto {i} (Inserat):"}, {"type": "image", "source": b}]
+        if i in zoom_nr:
+            for name, z in zoom_bilder(b):
+                inhalt += [{"type": "text", "text": f"Vergroesserung von Foto {i}, {name}:"},
+                           {"type": "image", "source": z}]
+                gezoomt = True
     spiele = "\n".join(f"- \"{n}\": {AUSSEHEN.get(n, '')}" for n in SPIEL_PREIS
                        if n not in ("Lenkrad", "Mikrofon", "Matte", "Skateboard", "HDMI Adapter",
                                     "MotionPlus Adapter", "Zumba + Guertel"))
     prompt = PROMPT.format(spiele=spiele + "\n- \"Zumba + Guertel\": Zumba-Spiel mit Fitness-Guertel")
+    if gezoomt:
+        prompt = ZOOM_HINWEIS + "\n\n" + prompt
     body = {"model": modell, "max_tokens": 8000,
             "messages": [{"role": "user", "content": inhalt + [{"type": "text", "text": prompt}]}]}
     fehler = ""
@@ -487,7 +545,7 @@ def pruefe(urls, preis, min_marge, key):
     schnell["modell"] = m1
     if schnell["grund"] or schnell["wert"] + PUFFER_VORPRUEFUNG - (preis or 0) < min_marge:
         return schnell, f"{len(bilder)} Fotos, nur Vorpruefung"
-    j2, m2 = frage(MODELL_GENAU, bilder, key)
+    j2, m2 = frage(MODELL_GENAU, bilder, key, controller_fotos(j))
     if j2 is None:
         return None, "genaue Pruefung fehlgeschlagen: " + m2
     genau = bewerte(j2)
@@ -662,9 +720,14 @@ def einzel_test(ziel, env, min_marge=None):
     GROESSEN.clear()
     bilder = [b for b in (bild_b64(u) for u in urls) if b]
     print(f"Fotos geladen: {len(bilder)} (Groesse: {', '.join(GROESSEN)})")
-    erg = []
+    erg, zoom = [], ()
     for modell in (MODELL_SCHNELL, MODELL_GENAU):
-        j, info = frage(modell, bilder, key)
+        j, info = frage(modell, bilder, key, zoom)
+        if modell == MODELL_SCHNELL:
+            zoom = controller_fotos(j)
+            pil = "" if pillow_da() else \
+                " -- ACHTUNG: Pillow fehlt, keine Vergroesserung moeglich"
+            print(f"(Vergroesserte Ausschnitte fuer die genaue Pruefung: Foto {', '.join(map(str, zoom)) or '-'}{pil})")
         print(f"\n=== {info} ===")
         if j is None:
             continue
