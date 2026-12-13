@@ -66,10 +66,13 @@ SPIELE = [
     (r"motion\s*plus[\s-]*adapter", "MotionPlus Adapter", 4),
 ]
 
+# "gamecube" steht hier bewusst NICHT: viele normale Wii-Inserate schreiben "mit GameCube-Ports"
+# oder "GameCube-kompatibel". Eine reine GameCube ohne "wii" im Titel faellt eh durch WII_PFLICHT,
+# und die Foto-Pruefung verlangt eine Wii-Konsole auf den Fotos.
 SCHLECHTE_WOERTER = [
     "defekt", "bastler", "ersatzteil", "suche", "tausch", "kaufe", "ankauf", "kaputt",
     "reparatur", "gehäuse", "gehaeuse", "switch", "ps4", "ps5", "ps3", "ps2", "playstation",
-    "xbox", "gamecube", "3ds", "nintendo ds", "nur controller", "nur spiel", "nur gamepad",
+    "xbox", "3ds", "nintendo ds", "nur controller", "nur spiel", "nur gamepad",
 ]
 # Titel mit diesen Woertern sind meist nur Zubehoer/Spiele ...
 ZUBEHOER = ["controller", "fernbedienung", "remote", "wiimote", "nunchu", "spiel", "game",
@@ -670,11 +673,20 @@ REFERENZ = []
 
 # Mindestmarge laut Bene (13.12.): unter 60 EUR -> 20, ab 60 -> 25, ab 100 -> 30, "Nur Abholung" -> 35
 def mindest_marge(preis, nur_abholung):
+    """Bene 13.12. abends: 18 EUR fuer alle Preise (Spielraum zum Handeln); Nur Abholung weiter 35."""
     if nur_abholung:
         return 35
-    if preis >= 100:
-        return 30
-    return 25 if preis >= 60 else 20
+    return 18
+
+
+KONTO_TAGE_SICHER = 30     # mit "Sicher bezahlen" reicht ein Konto ab ca. 1 Monat
+KONTO_TAGE_OHNE = 180      # ohne "Sicher bezahlen" mindestens 6 Monate
+
+
+def konto_zu_neu(aktiv_seit, direkt, jetzt):
+    if not aktiv_seit:
+        return False
+    return (jetzt - aktiv_seit).days < (KONTO_TAGE_SICHER if direkt else KONTO_TAGE_OHNE)
 
 
 # Bei der Wii zahlt Bene auch per Ueberweisung -> das ist kein Warnzeichen
@@ -936,8 +948,8 @@ def main():
             grund = f"keine Konsole (Art: {d['art']})"
         elif not konsole_beleg and not fotos:  # mit Fotos entscheidet die Bildanalyse
             grund = "wohl nur Controller/Zubehoer"
-        elif d["aktiv_seit"] and (jetzt - d["aktiv_seit"]).days < A.MIN_KONTO_TAGE:
-            grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
+        elif konto_zu_neu(d["aktiv_seit"], a.get("direkt"), jetzt):
+            grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y}, {'mit' if a.get('direkt') else 'ohne'} Sicher bezahlen)"
         elif d["gemerkt"] is not None and d["gemerkt"] > A.MAX_GEMERKT:
             grund = f"{d['gemerkt']}x gemerkt"
         elif any(w in bes for w in WARN_WII):

@@ -16,7 +16,9 @@ Test ohne Telegram:  python3 wii_live.py --test
 import argparse
 import json
 import os
+import re
 import sys
+import time
 from datetime import datetime
 
 import altleads as A
@@ -27,20 +29,38 @@ SUCHBEGRIFFE = ["wii"]
 MAX_NEU_PRO_LAUF = 15      # Sicherheitsgrenze, falls die Suche ploetzlich viele "neue" liefert
 
 
+FINGER_TAGE = 14           # gleicher Titel + gleicher Preis innerhalb von 14 Tagen = schon geprueft
+
+
 def lade_gesehen():
+    """-> {"ids": {id: preis}, "finger": {titel|preis: zeitstempel}} oder None beim allerersten Lauf"""
     try:
         with open(GESEHEN, encoding="utf-8") as f:
-            return json.load(f)
+            d = json.load(f)
     except Exception:
         return None
+    if "ids" not in d:                            # altes Format: nur {id: preis}
+        d = {"ids": d, "finger": {}}
+    d["ids"] = {str(k): v for k, v in d["ids"].items()}
+    return d
 
 
 def speichere_gesehen(daten):
-    ids = sorted(daten, key=int)[-5000:]          # nur die letzten 5000 merken
+    ids = sorted(daten["ids"], key=int)[-5000:]   # nur die letzten 5000 merken
+    grenze = time.time() - FINGER_TAGE * 86400
+    finger = {k: t for k, t in daten["finger"].items() if t > grenze}
     tmp = GESEHEN + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({i: daten[i] for i in ids}, f)
+        json.dump({"ids": {i: daten["ids"][i] for i in ids}, "finger": finger}, f)
     os.replace(tmp, GESEHEN)                      # atomar: Datei kann nicht kaputtgehen
+
+
+def fingerabdruck(a):
+    """Erkennt dasselbe Inserat, wenn der Verkaeufer es neu einstellt (neue Nummer, gleicher Titel,
+    Preis und Ort). Mit Ort, damit zwei verschiedene Verkaeufer mit "Nintendo Wii 50 EUR" nicht verwechselt werden."""
+    t = re.sub(r"[^a-z0-9äöüß]+", " ", a["titel"].lower()).strip()
+    o = re.sub(r"[^a-z0-9äöüß]+", " ", (a.get("ort") or "").lower()).strip()
+    return f"{t}|{a['preis'] or 0}|{o}"
 
 
 def titel_ok(a):
@@ -65,8 +85,8 @@ def pruefe_inserat(a, env, jetzt):
     bes = (d.get("beschreibung") or "").lower()
     if d.get("art") and not d["art"].lower().startswith("konsole"):
         return False, f"keine Konsole (Art: {d['art']})", a
-    if d.get("aktiv_seit") and (jetzt - d["aktiv_seit"]).days < A.MIN_KONTO_TAGE:
-        return False, f"Konto neu (seit {d['aktiv_seit']:%d.%m.%Y})", a
+    if W.konto_zu_neu(d.get("aktiv_seit"), a.get("direkt"), jetzt):
+        return False, f"Konto neu (seit {d['aktiv_seit']:%d.%m.%Y}, {'mit' if a.get('direkt') else 'ohne'} Sicher bezahlen)", a
     if any(w in bes for w in W.WARN_WII):
         return False, "Betrugs-Text", a
     if any(w in bes for w in ("defekt", "bastler", "geht nicht an", "liest keine", "laufwerk kaputt")):
@@ -115,7 +135,7 @@ def main():
     jetzt = datetime.now()
     gesehen = lade_gesehen()
     erster_lauf = gesehen is None
-    gesehen = gesehen or {}
+    gesehen = gesehen or {"ids": {}, "finger": {}}
 
     such = argparse.Namespace(plz="", umkreis=100, min_preis=10, max_preis=200)
     ads = []
@@ -125,19 +145,38 @@ def main():
             print(f"{jetzt:%d.%m. %H:%M} Suchseite nicht geladen")
             return
         ads += A.parse_suche(html)
-    neu = [a for a in ads if a["id"] not in gesehen]
-    for a in neu:
-        gesehen[a["id"]] = a["preis"] or 0
+    neu, doppelt = [], set()
+    for a in ads:
+        a["id"] = str(a["id"])
+        if a["id"] in gesehen["ids"] or a["id"] in doppelt:
+            continue
+        doppelt.add(a["id"])
+        neu.append(a)
     if erster_lauf and not args.test:
+        for a in neu:
+            gesehen["ids"][a["id"]] = a["preis"] or 0
+            gesehen["finger"][fingerabdruck(a)] = time.time()
         speichere_gesehen(gesehen)
         print(f"{jetzt:%d.%m. %H:%M} Erster Lauf: {len(neu)} vorhandene Inserate gemerkt, ab jetzt kommen nur neue.")
         return
     if not neu:
         return
     W.REFERENZ[:] = W.referenz_bloecke()
+    # Nur so viele wie pro Lauf geprueft werden als "gesehen" markieren; der Rest kommt im naechsten Lauf dran.
     for a in neu[:3 if args.test else MAX_NEU_PRO_LAUF]:
+        fp = fingerabdruck(a)
+        schon = fp in gesehen["finger"]
+        if not args.test:
+            # VOR der Pruefung merken und sofort speichern: bricht der Lauf ab (Sperre, Fehler),
+            # wird dasselbe Inserat beim naechsten Lauf nicht noch einmal geprueft.
+            gesehen["ids"][a["id"]] = a["preis"] or 0
+            gesehen["finger"][fp] = time.time()
+            speichere_gesehen(gesehen)
+        if schon:
+            print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> schon geprueft (neu eingestellt)")
+            continue
         if not titel_ok(a):
-            print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} -> Titel passt nicht")
+            print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> Titel passt nicht")
             continue
         try:
             lead, text_, a = pruefe_inserat(a, env, jetzt)
@@ -145,14 +184,12 @@ def main():
             raise
         except Exception as e:
             lead, text_ = False, f"Fehler: {e}"
-        print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} -> {text_}")
+        print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> {text_}")
         if lead:
             msg = nachricht(a)
             print(msg)
             if not args.test:
                 A.telegram(env, msg)
-    if not args.test:
-        speichere_gesehen(gesehen)
 
 
 if __name__ == "__main__":
