@@ -713,7 +713,7 @@ def einzel_test(ziel, env, min_marge=None):
         f"{A.BASE}/s-anzeige/{nr}", f"{A.BASE}/s-anzeige/wii/{nr}-279-1", f"{A.BASE}/s-{nr}/k0"]
     html = ""
     for url in versuche:
-        html = A.hole(url) or ""
+        html = A.hole_detail(url) or ""
         if "viewad-description" in html:
             break
     if "viewad-description" not in html:
@@ -783,6 +783,8 @@ def main():
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
     ap.add_argument("--nur-sicher", action="store_true", help="nur Inserate mit Sicher bezahlen")
+    ap.add_argument("--nur-neue", action="store_true", help="schon gemeldete Leads nicht nochmal melden")
+    ap.add_argument("--ohne-sicher", action="store_true", help="(alt, ohne Wirkung: Wii braucht kein Sicher bezahlen)")
     ap.add_argument("--von", default="")
     ap.add_argument("--bis", default="")
     ap.add_argument("--test", action="store_true")
@@ -912,7 +914,7 @@ def main():
     leads, fakes = [], []
     analysen = 0
     for i, a in enumerate(vorab, 1):
-        html = A.hole(a["url"])
+        html = A.hole_detail(a["url"])
         A.time.sleep(2)
         d = A.parse_detail(html) if html else None
         if not d:
@@ -972,6 +974,8 @@ def main():
         if a.get("foto"):
             print(f"      Fotos ({a['info']}): {inhalt_text(a)} | Wert ~{a['wert']:g}")
 
+    if args.nur_neue:
+        leads = A.nur_neue(leads, "gemeldet_wii.json")
     leads.sort(key=lambda a: (-(a["alter_preis"] is not None), -a["marge"]))
     zeilen = [f"ALTE WII-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
     for a in leads:
