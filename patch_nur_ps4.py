@@ -31,7 +31,7 @@ ERSETZEN = [
         "Antworte IMMER mit einem gueltigen JSON-Objekt",
         "5. Ist auf den FOTOS eindeutig eine PlayStation 4 Konsole (FAT, Slim oder Pro) zu sehen?\n"
         "   PS3, PS5, PS2, PS1, PS Vita, Xbox, Nintendo usw. sind KEINE PS4 -> ist_ps4 = false.\n"
-        "   Nur Controller/Zubehoer ohne Konsole -> ist_ps4 = false.\n"
+        "   Nur Spiele, nur Controller oder nur Zubehoer OHNE Konsole auf den Fotos -> ist_ps4 = false.\n"
         "\n"
         "Antworte IMMER mit einem gueltigen JSON-Objekt",
     ),
