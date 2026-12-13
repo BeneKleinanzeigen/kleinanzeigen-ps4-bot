@@ -51,6 +51,10 @@ S = requests.Session()
 S.headers.update({"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"})
 
 
+# Konsolenwerte laut Bene (13.12.2026): Fat 60 + 10 Miete, Slim 70 + 10 Miete, Pro 110 ohne Miete
+KONSOLENWERT = {"PS4": 70, "PS4 Slim": 80, "PS4 Pro": 110}
+
+
 def lade_preisliste():
     pfade = [os.path.join(HERE, "pricelist.json"), "/root/ps4bot/pricelist.json"]
     for p in pfade:
@@ -365,7 +369,7 @@ def main():
     ap.add_argument("--seiten", type=int, default=50)
     ap.add_argument("--min-alter", type=int, default=7)
     ap.add_argument("--min-preis", type=int, default=25)
-    ap.add_argument("--max-preis", type=int, default=150)
+    ap.add_argument("--max-preis", type=int, default=170)
     ap.add_argument("--min-marge", type=int, default=None,
                     help="Standard: 0 = Preis darf bis zum Ankaufswert gehen (Rest verhandeln)")
     ap.add_argument("--nur-gesenkt", action="store_true")
@@ -409,6 +413,10 @@ def main():
         return True
 
     pl = lade_preisliste()
+    pl["console"] = dict(KONSOLENWERT)
+    print(f"Rechne mit: Fat {pl['console']['PS4']} EUR, Slim {pl['console']['PS4 Slim']} EUR, "
+          f"Pro {pl['console']['PS4 Pro']} EUR, Controller {pl['controller']['schwarz']} EUR, "
+          f"Spiel {pl.get('game_flat_price', 3)} EUR")
     min_marge = args.min_marge if args.min_marge is not None else 0
     jetzt = datetime.now()
 
