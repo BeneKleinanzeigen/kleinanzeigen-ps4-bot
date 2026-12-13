@@ -62,6 +62,9 @@ controller_farbig NUR solche Original-Controller.
   Im Zweifel ist es ein Nachbau.
 Zaehle Controller nur, wenn du sie wirklich siehst. Kein Controller sichtbar = 0.
 
+Spiele: Zaehle jede PS4-Spielhuelle bzw. Disc einzeln, auch wenn sie gestapelt oder nebeneinander
+liegen (jeder Huellenruecken = 1 Spiel). Zaehle genau, nicht schaetzen.
+
 Beschreibe JEDES Foto einzeln (Foto 1, Foto 2, ...): Was ist zu sehen? Welche Konsole (FAT, Slim,
 Pro, keine, unklar, andere)? Wie viele Original-Controller sind AUF DIESEM Foto zu sehen?
 echtes_foto = false, wenn es wie ein Werbe-/Katalog-/Internetbild aussieht.
