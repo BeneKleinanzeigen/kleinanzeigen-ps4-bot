@@ -50,7 +50,7 @@ So erkennst du die PS4-Varianten (genau hinschauen!):
 - Pro (CUH-7xxx): deutlich GROESSER und hoeher, DREI gestapelte Schichten (wie ein Sandwich mit
   drei Lagen), durchgehend matt, Disc-Schlitz vorne. Nur "Pro", wenn die drei Schichten klar zu
   sehen sind.
-Wenn du die Variante nicht sicher erkennst: "unklar".
+Wenn eine PS4 zu sehen ist, du die Variante aber nicht sicher erkennst: "unklar". "keine" nur, wenn auf dem Foto gar keine Konsole ist.
 
 Original Sony DualShock 4 Controller: runde PS-Logo-Taste in der Mitte unten, grosses Touchpad oben
 in der Mitte, Lightbar an der Oberkante, "SONY"-Schriftzug. Zaehle in controller_schwarz /
@@ -167,12 +167,13 @@ def bewerte(j, titel, pl, beschreibung=""):
     stock = len(echte) < len(fotos)
     konsolen = [str(f.get("konsole", "")).strip().lower() for f in echte]
     ps4 = [k for k in konsolen if k in ("fat", "slim", "pro")]
+    unklar = "unklar" in konsolen  # PS4 zu sehen, Variante aber nicht erkennbar -> FAT rechnen
     andere_titel = re.search(r"\b(ps\s?[1235]|playstation\s?[1235]|ps\s?vita|xbox|switch|wii|nintendo)\b",
                              (titel or "").lower())
     erg = {"fotos_anzahl": len(fotos), "kurz": j.get("kurz", ""), "fotos": fotos}
 
     grund = None
-    if not ps4:
+    if not ps4 and not unklar:
         grund = "keine PS4-Konsole auf den Fotos"
     elif "andere" in konsolen or j.get("andere_konsole"):
         grund = f"andere Konsole ({j.get('andere_konsole') or 'auf Fotos'})"
@@ -189,6 +190,8 @@ def bewerte(j, titel, pl, beschreibung=""):
 
     mehrere = len(set(ps4)) > 1
     var = ps4[0] if len(set(ps4)) == 1 and not stock else "fat"
+    if not ps4:
+        mehrere = True  # nur "unklar": vorsichtig als FAT
     # Pro nur, wenn Fotos UND Titel "Pro" sagen (eine Pro ist teuer, Fehler kosten viel)
     if var == "pro" and not re.search(r"\bpro\b", (titel or "").lower()):
         var = "fat"
