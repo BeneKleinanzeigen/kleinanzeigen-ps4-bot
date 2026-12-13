@@ -301,7 +301,7 @@ ZAHLWORT = {"ein": 1, "einem": 1, "einen": 1, "eins": 1, "zwei": 2, "drei": 3, "
 KEIN_CTRL = re.compile(r"(ohne|kein|keine|keinen)\W+((original\w*|ps4|sony|dualshock|passende\w*|zugeh\w+)\W+){0,2}"
                        r"(controller|gamepad|dualshock)|controller\W+(\w+\W+){0,2}"
                        r"(fehlt|fehlen|nicht\s+(dabei|enthalten|inklusive|inkl))|nur\s+(die\s+)?konsole")
-NACHBAU = re.compile(r"nicht\s+original|nachbau|kompatibel|drittanbieter|third\s*party|no\s*name|fake|china")
+NACHBAU = re.compile(r"nicht\s+original|nachbau|kompatibel|drittanbieter|third\s*party|no\s*name")
 
 
 def controller_anzahl(t, anzahl_feld):
