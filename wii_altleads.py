@@ -211,8 +211,11 @@ CONTROLLER - ganz genau hinschauen, das ist das Wichtigste:
 - wiimote_original: Original Wii Remote. Erkennbar am "Wii"-Logo unten auf der Vorderseite
   (kleiner grauer/schwarzer Schriftzug "Wii" unter den Tasten 1 und 2). NUR wenn das Wii-Logo
   auf dem Foto wirklich zu erkennen ist!
-- wiimote_motionplus: Original Wii Remote Plus: unter dem "Wii"-Logo ein kleiner BOGEN bzw. die
-  Aufschrift "MotionPlus". Oder Original mit aufgestecktem MotionPlus-Adapter (Verlaengerung unten).
+- wiimote_motionplus: NUR die Original Wii Remote Plus (MotionPlus eingebaut): unter dem "Wii"-Logo ein
+  kleiner BOGEN bzw. die Aufschrift "MotionPlus", Remote normal lang.
+  Eine normale Remote mit AUFGESTECKTEM MotionPlus-Adapter (sichtbare Verlaengerung unten am Ende)
+  ist KEINE Remote Plus: zaehle sie als wiimote_original UND trage den Adapter als
+  "MotionPlus Adapter" in zubehoer_liste ein.
   Farbe allein sagt nichts (Nintendo hat auch schwarze, rote, blaue, pinke Remotes gebaut).
   ACHTUNG Nachbauten: Viele Noname-Remotes haben einen grossen Aufdruck "Motion Plus" / "MotionPlus"
   (oft vorne oder an der Seite, eigene Schrift, manchmal bunt), aber KEIN echtes kleines Wii-Logo
@@ -234,7 +237,9 @@ Alle anderen Wii/Wii-U-Spiele (oder unlesbare Spiele) nur ZAEHLEN in spiele_sons
 Leere Huellen ohne Disc, Anleitungen, Spiele anderer Konsolen: nicht zaehlen.
 
 ZUBEHOER (zubehoer_liste, genaue Namen): Lenkrad (je Stueck), Mikrofon, Matte, Skateboard,
-HDMI Adapter, MotionPlus Adapter (nur lose, nicht an einer Remote). Balance Board = "Wii Fit + Board" in spiele_liste.
+HDMI Adapter, MotionPlus Adapter (lose ODER auf eine Remote gesteckt, je Stueck).
+Balance Board: GENAU EINMAL "Wii Fit + Board" in spiele_liste pro Board, egal ob die Wii-Fit-Huelle
+dabei ist (Board + Wii-Fit-Spiel zusammen = 1x "Wii Fit + Board").
 
 Beschreibe JEDES Foto einzeln (Foto 1, Foto 2, ...). Zahlen = was auf DIESEM Foto zu sehen ist.
 echtes_foto = false bei Werbe-/Katalog-/Internetbildern.
@@ -452,11 +457,9 @@ def bewerte(j):
     spiele = []   # Name je Foto zaehlen, Maximum ueber die Fotos (2 Lenkraeder = 2)
     for name in SPIEL_PREIS:
         n = max(((f.get("spiele_liste") or []) + (f.get("zubehoer_liste") or [])).count(name) for f in echte)
-        spiele += [name] * min(n, 6)
+        spiele += [name] * min(n, 1 if name == "Wii Fit + Board" else 6)  # Board + Huelle = 1x
     if "Wii Sports + Resort" in spiele:   # Kombi-Disc: Einzeltitel sind dieselbe Disc
         spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")]
-    elif "Wii Sports" in spiele and "Wii Sports Resort" in spiele:
-        spiele = [s for s in spiele if s not in ("Wii Sports", "Wii Sports Resort")] + ["Wii Sports + Resort"]
     if "Zumba + Guertel" in spiele and "Zumba" in spiele:
         spiele.remove("Zumba")
     sonstige = max(_z(f.get("spiele_sonstige"), 30) for f in echte)
