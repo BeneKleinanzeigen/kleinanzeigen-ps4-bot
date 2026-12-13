@@ -671,7 +671,7 @@ def referenz_bloecke():
 REFERENZ = []
 
 
-# Mindestmarge laut Bene (13.12.): unter 60 EUR -> 20, ab 60 -> 25, ab 100 -> 30, "Nur Abholung" -> 35
+# Mindestmarge laut Bene (13.12. abends): 18 EUR fuer alle Preise, "Nur Abholung" -> 25
 def mindest_marge(preis, nur_abholung):
     """Bene 13.12. abends: 18 EUR fuer alle Preise (Spielraum zum Handeln); Nur Abholung 25 (Bene 13.12. 18:47)."""
     if nur_abholung:
@@ -789,7 +789,7 @@ def main():
     ap.add_argument("--min-preis", type=int, default=10)
     ap.add_argument("--max-preis", type=int, default=200)
     ap.add_argument("--min-marge", type=float, default=None,
-                    help="feste Mindestmarge; Standard: 20 (unter 60 EUR) / 25 (ab 60) / 30 (ab 100) / 35 (Nur Abholung)")
+                    help="feste Mindestmarge; Standard: 18, bei Nur Abholung 25")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
