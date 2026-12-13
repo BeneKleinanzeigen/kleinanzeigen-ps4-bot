@@ -10,8 +10,8 @@ Aufruf auf dem Server:
     cd /root/ps4bot && python3 wii_altleads.py --test
     cd /root/ps4bot && python3 wii_altleads.py --von 30.11. --bis 06.12. --telegram
 
-Optionen wie bei altleads.py: --von --bis --seiten --min-marge --nur-gesenkt
---plz --umkreis --ohne-sicher --telegram --test
+Optionen wie bei altleads.py: --von --bis --seiten --min-marge --nur-gesenkt --nur-sicher
+--plz --umkreis --telegram --test
 """
 import argparse
 import base64
@@ -394,6 +394,22 @@ def referenz_bloecke():
 REFERENZ = []
 
 
+# Mindestmarge laut Bene (13.12.): Preis bis 60 EUR -> 20, ueber 60 EUR -> 30, "Nur Abholung" -> 35
+def mindest_marge(preis, nur_abholung):
+    if nur_abholung:
+        return 35
+    return 20 if preis <= 60 else 30
+
+
+# Bei der Wii zahlt Bene auch per Ueberweisung -> das ist kein Warnzeichen
+WARN_WII = [w for w in A.WARN_WOERTER if "berweisung" not in w and w != "kein abholen"]
+
+
+def nur_abholung(html):
+    t = A.text(html)
+    return bool(re.search(r"Nur Abholung", t)) and not re.search(r"Versand (ab|möglich|moeglich)|\+ Versand", t)
+
+
 SONSTIGES_SPIEL = 1.0   # Spiele, die nicht auf Benes Liste stehen (Bene, 13.12.)
 KURZ = {"wiimote": "Wiimote", "wiimote_motionplus": "Wiimote MotionPlus", "wiimote_special_edition":
         "Wiimote Special", "wiimote_noname": "Wiimote Noname", "classic_klein": "Classic klein",
@@ -407,12 +423,13 @@ def main():
     ap.add_argument("--min-alter", type=int, default=7)
     ap.add_argument("--min-preis", type=int, default=10)
     ap.add_argument("--max-preis", type=int, default=200)
-    ap.add_argument("--min-marge", type=float, default=0)
+    ap.add_argument("--min-marge", type=float, default=None,
+                    help="feste Mindestmarge; Standard: 20 (bis 60 EUR) / 30 (ab 60) / 35 (Nur Abholung)")
     ap.add_argument("--nur-gesenkt", action="store_true")
     ap.add_argument("--plz", default="")
     ap.add_argument("--umkreis", type=int, default=100)
     ap.add_argument("--telegram", action="store_true")
-    ap.add_argument("--ohne-sicher", action="store_true")
+    ap.add_argument("--nur-sicher", action="store_true", help="nur Inserate mit Sicher bezahlen")
     ap.add_argument("--von", default="")
     ap.add_argument("--bis", default="")
     ap.add_argument("--test", action="store_true")
@@ -523,7 +540,7 @@ def main():
         elif a["datum"] and (jetzt - a["datum"]).days < args.min_alter:
             raus["zu neu"] += 1
             continue
-        if not args.ohne_sicher and not a["direkt"]:
+        if args.nur_sicher and not a["direkt"]:
             raus["kein Sicher bezahlen"] += 1
             continue
         if args.nur_gesenkt and not a["alter_preis"]:
@@ -564,7 +581,7 @@ def main():
             grund = f"Konto neu (aktiv seit {d['aktiv_seit']:%d.%m.%Y})"
         elif d["gemerkt"] is not None and d["gemerkt"] > A.MAX_GEMERKT:
             grund = f"{d['gemerkt']}x gemerkt"
-        elif any(w in bes for w in A.WARN_WOERTER):
+        elif any(w in bes for w in WARN_WII):
             grund = "Betrugs-Text in Beschreibung"
         elif any(w in bes for w in ("defekt", "bastler", "geht nicht an", "liest keine", "laufwerk kaputt")):
             grund = "Defekt laut Beschreibung"
@@ -573,6 +590,8 @@ def main():
         elif not (von or bis) and a["online_seit"] and (jetzt - a["online_seit"]).days < args.min_alter:
             grund = "zu neu"
         a["foto"] = False
+        a["abholung"] = nur_abholung(html)
+        a["min_marge"] = args.min_marge if args.min_marge is not None else mindest_marge(a["preis"], a["abholung"])
         if not grund and fotos and analysen < args.max_analysen:
             analysen += 1
             j, info = claude_analyse(env, a, html, args.modell)
@@ -590,10 +609,10 @@ def main():
                 print("    ! " + info)
         if grund:
             fakes.append((a, grund))
-        elif a["marge"] >= args.min_marge:
+        elif a["marge"] >= a["min_marge"]:
             leads.append(a)
         print(f"  [{i}/{len(vorab)}] {a['preis']} EUR  {a['titel'][:50]}  -> "
-              f"{grund or ('LEAD' if a['marge'] >= args.min_marge else 'zu teuer (Wert ~%s)' % a['wert'])}")
+              f"{grund or ('LEAD' if a['marge'] >= a['min_marge'] else 'zu teuer (Wert ~%s)' % a['wert'])}")
         if a.get("foto"):
             print(f"      Fotos ({a['info']}): {a['variante']}, "
                   f"{', '.join(f'{n}x {KURZ.get(t, t)}' for t, n in a['ctrl_z'].items()) or 'keine Controller'}, "
@@ -604,6 +623,8 @@ def main():
     zeilen = [f"ALTE WII-INSERATE ({jetzt:%d.%m.%Y}) - {len(leads)} Leads\n"]
     for a in leads:
         gesenkt = f" (vorher {a['alter_preis']} EUR)" if a["alter_preis"] else ""
+        gesenkt += " | NUR ABHOLUNG" if a.get("abholung") else ""
+        gesenkt += "" if a.get("direkt") else " | ohne Sicher bezahlen"
         seit = f"{a['online_seit']:%d.%m.}" if a.get("online_seit") else "?"
         konto = f"{a['aktiv_seit']:%m.%Y}" if a.get("aktiv_seit") else "?"
         inhalt = [a["variante"]]
