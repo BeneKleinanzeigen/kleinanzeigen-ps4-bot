@@ -7,10 +7,12 @@
 cd /root/ps4bot || exit 1
 VON=$(date -d "42 days ago" +%d.%m.)
 BIS=$(date -d "5 days ago" +%d.%m.)
+# Wii: bis gestern (Wii-Live traegt seine Leads in gemeldet_wii.json ein, also keine Doppelten)
+BIS_WII=$(date -d "1 day ago" +%d.%m.)
 echo "=== $(date) Lauf $VON bis $BIS ==="
 rm -f altleads.txt wii_altleads.txt
 python3 altleads.py --von "$VON" --bis "$BIS" --nur-neue
-python3 wii_altleads.py --von "$VON" --bis "$BIS" --nur-neue
+python3 wii_altleads.py --von "$VON" --bis "$BIS_WII" --nur-neue
 
 ZIEL=$(TZ=Europe/Berlin date -d "today 08:00" +%s)
 JETZT=$(date +%s)
