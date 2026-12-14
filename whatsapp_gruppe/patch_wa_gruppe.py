@@ -20,6 +20,15 @@ SICHERUNG = DATEI + ".vor_wa_patch"
 MARKE = "# PATCH wa_gruppe"
 
 src = open(DATEI, encoding="utf-8").read()
+ALTE_ZEILE = 'or next((a for a in args if isinstance(a, str)), ""))'
+NEUE_ZEILE = 'or max([a for a in args if isinstance(a, str)] or [""], key=len))'
+if MARKE in src and ALTE_ZEILE in src:
+    # Fix: send_telegram(chat_id, text) -> nicht die Chat-ID, sondern den laengsten Text nehmen
+    shutil.copy2(DATEI, DATEI + ".vor_wa_fix")
+    open(DATEI, "w", encoding="utf-8").write(src.replace(ALTE_ZEILE, NEUE_ZEILE))
+    py_compile.compile(DATEI, doraise=True)
+    print("OK: WhatsApp-Gruppe repariert. Jetzt neu starten:  systemctl restart ps4bot-webhook")
+    sys.exit(0)
 if MARKE in src:
     print("Patch ist schon drin. Nichts zu tun.")
     sys.exit(0)
@@ -39,7 +48,7 @@ def send_telegram(*args, **kwargs):  ''' + MARKE + '''
     ergebnis = _send_telegram_original(*args, **kwargs)
     try:
         text = (kwargs.get("text") or kwargs.get("caption") or kwargs.get("message") or kwargs.get("msg")
-                or next((a for a in args if isinstance(a, str)), ""))
+                or max([a for a in args if isinstance(a, str)] or [""], key=len))
         import threading
         import wa_gruppe
         threading.Thread(target=wa_gruppe.senden, args=(text,), daemon=True).start()
