@@ -29,6 +29,19 @@ if MARKE in src and ALTE_ZEILE in src:
     py_compile.compile(DATEI, doraise=True)
     print("OK: WhatsApp-Gruppe repariert. Jetzt neu starten:  systemctl restart ps4bot-webhook")
     sys.exit(0)
+FILTER_ALT = "    ergebnis = _send_telegram_original(*args, **kwargs)\n    try:\n"
+FILTER_NEU = ("    ergebnis = _send_telegram_original(*args, **kwargs)\n"
+              "    _chat = args[0] if args else kwargs.get(\"chat_id\")  # nur_gefiltert\n"
+              "    if \"TG_CHAT_FILTERED\" in globals() and str(_chat) != str(TG_CHAT_FILTERED):\n"
+              "        return ergebnis\n"
+              "    try:\n")
+if MARKE in src and "# nur_gefiltert" not in src and src.count(FILTER_ALT) == 1:
+    # Fix: nur die gefilterten Leads (TG_CHAT_FILTERED) in die WhatsApp-Gruppe, nicht den Roh-Chat
+    shutil.copy2(DATEI, DATEI + ".vor_wa_filter")
+    open(DATEI, "w", encoding="utf-8").write(src.replace(FILTER_ALT, FILTER_NEU))
+    py_compile.compile(DATEI, doraise=True)
+    print("OK: Nur noch echte Leads in die WhatsApp-Gruppe. Jetzt neu starten:  systemctl restart ps4bot-webhook")
+    sys.exit(0)
 if MARKE in src:
     print("Patch ist schon drin. Nichts zu tun.")
     sys.exit(0)
@@ -46,6 +59,9 @@ if src.count(ALT) != 1:
 NEU = '''
 def send_telegram(*args, **kwargs):  ''' + MARKE + '''
     ergebnis = _send_telegram_original(*args, **kwargs)
+    _chat = args[0] if args else kwargs.get("chat_id")  # nur_gefiltert
+    if "TG_CHAT_FILTERED" in globals() and str(_chat) != str(TG_CHAT_FILTERED):
+        return ergebnis
     try:
         text = (kwargs.get("text") or kwargs.get("caption") or kwargs.get("message") or kwargs.get("msg")
                 or max([a for a in args if isinstance(a, str)] or [""], key=len))
