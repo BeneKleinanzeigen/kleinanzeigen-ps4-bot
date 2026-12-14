@@ -55,6 +55,22 @@ def speichere_gesehen(daten):
     os.replace(tmp, GESEHEN)                      # atomar: Datei kann nicht kaputtgehen
 
 
+def als_gemeldet_merken(a):
+    """Live-Lead in gemeldet_wii.json eintragen, damit der Di/Fr-Sammellauf (--nur-neue) ihn
+    nicht nochmal schickt - ausser der Preis sinkt spaeter."""
+    datei = os.path.join(A.HERE, "gemeldet_wii.json")
+    try:
+        alt = json.load(open(datei, encoding="utf-8"))
+    except Exception:
+        alt = {}
+    if a["id"] not in alt or a["preis"] < alt[a["id"]]:
+        alt[a["id"]] = a["preis"]
+    tmp = datei + ".live.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(alt, f)
+    os.replace(tmp, datei)
+
+
 def fingerabdruck(a):
     """Erkennt dasselbe Inserat, wenn der Verkaeufer es neu einstellt (neue Nummer, gleicher Titel,
     Preis und Ort). Mit Ort, damit zwei verschiedene Verkaeufer mit "Nintendo Wii 50 EUR" nicht verwechselt werden."""
@@ -190,6 +206,7 @@ def main():
             print(msg)
             if not args.test:
                 A.telegram(env, msg)
+                als_gemeldet_merken(a)
 
 
 if __name__ == "__main__":
