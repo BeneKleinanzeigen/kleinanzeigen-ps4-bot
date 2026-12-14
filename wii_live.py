@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""
+LIVE-Meldungen fuer neue Nintendo-Wii-Inserate (Wii, Wii mini, Wii U).
+
+Schaut bei jedem Aufruf die erste Suchseite "wii" (Konsolen, neueste zuerst) an. Jedes Inserat,
+das noch nicht gesehen wurde, wird mit denselben Regeln wie die Wii-Alt-Suche geprueft
+(Konto >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
+Benes Preisliste und Margen) und bei einem Lead SOFORT per Telegram in die Gruppe geschickt.
+
+Laeuft per cron jede Minute (siehe wii_live_einrichten.sh):
+    * * * * * cd /root/ps4bot && flock -n /tmp/wii_live.lock python3 wii_live.py >> wii_live.log 2>&1
+
+Beim allerersten Lauf werden nur die vorhandenen Inserate gemerkt (keine Flut alter Meldungen).
+Test ohne Telegram:  python3 wii_live.py --test
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+
+import altleads as A
+import wii_altleads as W
+
+GESEHEN = os.path.join(A.HERE, "wii_live_gesehen.json")
+SUCHBEGRIFFE = ["wii"]
+MAX_NEU_PRO_LAUF = 15      # Sicherheitsgrenze, falls die Suche ploetzlich viele "neue" liefert
+
+
+FINGER_TAGE = 14           # gleicher Titel + gleicher Preis innerhalb von 14 Tagen = schon geprueft
+
+
+def lade_gesehen():
+    """-> {"ids": {id: preis}, "finger": {titel|preis: zeitstempel}} oder None beim allerersten Lauf"""
+    try:
+        with open(GESEHEN, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return None
+    if "ids" not in d:                            # altes Format: nur {id: preis}
+        d = {"ids": d, "finger": {}}
+    d["ids"] = {str(k): v for k, v in d["ids"].items()}
+    return d
+
+
+def speichere_gesehen(daten):
+    ids = sorted(daten["ids"], key=int)[-5000:]   # nur die letzten 5000 merken
+    grenze = time.time() - FINGER_TAGE * 86400
+    finger = {k: t for k, t in daten["finger"].items() if t > grenze}
+    tmp = GESEHEN + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"ids": {i: daten["ids"][i] for i in ids}, "finger": finger}, f)
+    os.replace(tmp, GESEHEN)                      # atomar: Datei kann nicht kaputtgehen
+
+
+def als_gemeldet_merken(a):
+    """Live-Lead in gemeldet_wii.json eintragen, damit der Di/Fr-Sammellauf (--nur-neue) ihn
+    nicht nochmal schickt - ausser der Preis sinkt spaeter."""
+    datei = os.path.join(A.HERE, "gemeldet_wii.json")
+    try:
+        alt = json.load(open(datei, encoding="utf-8"))
+    except Exception:
+        alt = {}
+    if a["id"] not in alt or a["preis"] < alt[a["id"]]:
+        alt[a["id"]] = a["preis"]
+    tmp = datei + ".live.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(alt, f)
+    os.replace(tmp, datei)
+
+
+def fingerabdruck(a):
+    """Erkennt dasselbe Inserat, wenn der Verkaeufer es neu einstellt (neue Nummer, gleicher Titel,
+    Preis und Ort). Mit Ort, damit zwei verschiedene Verkaeufer mit "Nintendo Wii 50 EUR" nicht verwechselt werden."""
+    t = re.sub(r"[^a-z0-9äöüß]+", " ", a["titel"].lower()).strip()
+    o = re.sub(r"[^a-z0-9äöüß]+", " ", (a.get("ort") or "").lower()).strip()
+    return f"{t}|{a['preis'] or 0}|{o}"
+
+
+def titel_ok(a):
+    tl = " " + a["titel"].lower() + " "
+    if any(w in tl for w in W.SCHLECHTE_WOERTER):
+        return False
+    if not W.WII_PFLICHT.search(tl):
+        return False
+    if any(w in tl for w in W.ZUBEHOER) and not any(w in tl for w in W.KONSOLE_WORT):
+        return False
+    return bool(a["preis"])
+
+
+def pruefe_inserat(a, env, jetzt):
+    """-> (lead: bool, text fuers Log, a mit Feldern)"""
+    html = A.hole_detail(a["url"])
+    A.time.sleep(2)
+    d = A.parse_detail(html) if html else None
+    if not d:
+        return False, "Seite nicht geladen", a
+    a.update(d)
+    bes = (d.get("beschreibung") or "").lower()
+    if d.get("art") and not d["art"].lower().startswith("konsole"):
+        return False, f"keine Konsole (Art: {d['art']})", a
+    if W.konto_zu_neu(d.get("aktiv_seit"), a.get("direkt"), jetzt):
+        return False, f"Konto neu (seit {d['aktiv_seit']:%d.%m.%Y}, {'mit' if a.get('direkt') else 'ohne'} Sicher bezahlen)", a
+    if any(w in bes for w in W.WARN_WII):
+        return False, "Betrugs-Text", a
+    if any(w in bes for w in ("defekt", "bastler", "geht nicht an", "liest keine", "laufwerk kaputt")):
+        return False, "Defekt laut Beschreibung", a
+    a["abholung"] = W.nur_abholung(html)
+    a["min_marge"] = W.mindest_marge(a["preis"], a["abholung"])
+    e, info = W.pruefe(W.bild_urls(html), a["preis"], a["min_marge"], env["ANTHROPIC_API_KEY"])
+    if not e:
+        return False, "Foto-Pruefung fehlgeschlagen: " + info, a
+    a.update(foto=True, variante=e["variante"], wert=e["wert"], marge=round(e["wert"] - a["preis"], 2),
+             fspiele=e.get("spiele", []), sonstige=e.get("sonstige", 0), teile=e.get("teile", []),
+             kurz=e.get("kurz", ""), vorsichtig=e.get("vorsichtig"), info=f"{info}, {e.get('modell')}")
+    if e["grund"]:
+        return False, "Fotos: " + e["grund"], a
+    if a["marge"] < a["min_marge"]:
+        return False, f"zu teuer (Wert {a['wert']:g}, Marge {a['marge']:g}, noetig {a['min_marge']})", a
+    return True, f"LEAD (Wert {a['wert']:g}, Marge {a['marge']:g})", a
+
+
+def nachricht(a):
+    extra = []
+    if a.get("alter_preis"):
+        extra.append(f"vorher {a['alter_preis']} EUR")
+    if a.get("abholung"):
+        extra.append("NUR ABHOLUNG")
+    if not a.get("direkt"):
+        extra.append("ohne Sicher bezahlen")
+    konto = f"{a['aktiv_seit']:%m.%Y}" if a.get("aktiv_seit") else "?"
+    return (f"NEUES WII-INSERAT - LEAD\n"
+            f"{a['preis']} EUR{' (' + ', '.join(extra) + ')' if extra else ''} | Wert ~{a['wert']:g} | "
+            f"Marge ~{a['marge']:g}\n"
+            f"{W.inhalt_text(a)}\n"
+            f"{a['titel'][:80]}\n{a.get('ort', '')} | Konto seit {konto}\n"
+            f"Fotos geprueft{' (VORSICHTIG)' if a.get('vorsichtig') else ''}: {a.get('kurz', '')[:100]}\n"
+            f"{a['url']}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--test", action="store_true", help="nichts an Telegram schicken, nur anzeigen")
+    args = ap.parse_args()
+    env = A.lade_env()
+    if not env.get("ANTHROPIC_API_KEY"):
+        print("Kein ANTHROPIC_API_KEY in .env")
+        sys.exit(1)
+    jetzt = datetime.now()
+    gesehen = lade_gesehen()
+    erster_lauf = gesehen is None
+    gesehen = gesehen or {"ids": {}, "finger": {}}
+
+    such = argparse.Namespace(plz="", umkreis=100, min_preis=10, max_preis=200)
+    ads = []
+    for begriff in SUCHBEGRIFFE:
+        html = A.hole(A.such_url(1, such, 10, 200, begriff))
+        if not html:
+            print(f"{jetzt:%d.%m. %H:%M} Suchseite nicht geladen")
+            return
+        ads += A.parse_suche(html)
+    neu, doppelt = [], set()
+    for a in ads:
+        a["id"] = str(a["id"])
+        if a["id"] in gesehen["ids"] or a["id"] in doppelt:
+            continue
+        doppelt.add(a["id"])
+        neu.append(a)
+    if erster_lauf and not args.test:
+        for a in neu:
+            gesehen["ids"][a["id"]] = a["preis"] or 0
+            gesehen["finger"][fingerabdruck(a)] = time.time()
+        speichere_gesehen(gesehen)
+        print(f"{jetzt:%d.%m. %H:%M} Erster Lauf: {len(neu)} vorhandene Inserate gemerkt, ab jetzt kommen nur neue.")
+        return
+    if not neu:
+        return
+    W.REFERENZ[:] = W.referenz_bloecke()
+    # Nur so viele wie pro Lauf geprueft werden als "gesehen" markieren; der Rest kommt im naechsten Lauf dran.
+    for a in neu[:3 if args.test else MAX_NEU_PRO_LAUF]:
+        fp = fingerabdruck(a)
+        schon = fp in gesehen["finger"]
+        if not args.test:
+            # VOR der Pruefung merken und sofort speichern: bricht der Lauf ab (Sperre, Fehler),
+            # wird dasselbe Inserat beim naechsten Lauf nicht noch einmal geprueft.
+            gesehen["ids"][a["id"]] = a["preis"] or 0
+            gesehen["finger"][fp] = time.time()
+            speichere_gesehen(gesehen)
+        if schon:
+            print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> schon geprueft (neu eingestellt)")
+            continue
+        if not titel_ok(a):
+            print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> Titel passt nicht")
+            continue
+        try:
+            lead, text_, a = pruefe_inserat(a, env, jetzt)
+        except A.Geblockt:
+            raise
+        except Exception as e:
+            lead, text_ = False, f"Fehler: {e}"
+        print(f"{jetzt:%d.%m. %H:%M} {a['preis']} EUR {a['titel'][:50]} (Nr. {a['id']}) -> {text_}")
+        if lead:
+            msg = nachricht(a)
+            print(msg)
+            if not args.test:
+                A.telegram(env, msg)
+                als_gemeldet_merken(a)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except A.Geblockt as e:
+        print(f"{datetime.now():%d.%m. %H:%M} Kleinanzeigen hat abgelehnt (Code {e}), naechster Versuch beim naechsten Lauf.")
