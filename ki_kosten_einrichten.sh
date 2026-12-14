@@ -1,7 +1,7 @@
 #!/bin/bash
 # Richtet die taegliche KI-Kosten-Meldung ein (einmal ausfuehren, im Ordner /root/ps4bot).
 #  - foto_check.py bekommt eine Zeile "import ki_kosten" (Sicherung: foto_check.py.vor_kosten)
-#  - cron: jede volle Stunde pruefen, um 22 Uhr deutscher Zeit Bericht per Telegram
+#  - cron: jede volle Stunde pruefen, um 22 Uhr deutscher Zeit Bericht per Telegram + WhatsApp-Gruppe
 #  - PS4-Live-Bot neu starten, damit er mitschreibt
 # Ausschalten:  bash ki_kosten_einrichten.sh aus
 cd /root/ps4bot || exit 1
@@ -28,10 +28,10 @@ if ! python3 -c "import foto_check, requests, sys; sys.exit(0 if getattr(request
 fi
 
 ( crontab -l 2>/dev/null | grep -v "ki_kosten.py"
-  echo "0 * * * * cd /root/ps4bot && python3 ki_kosten.py bericht --telegram --nur-um-22 >> ki_kosten.log 2>&1"
+  echo "0 * * * * cd /root/ps4bot && python3 ki_kosten.py bericht --telegram --whatsapp --nur-um-22 >> ki_kosten.log 2>&1"
 ) | crontab -
 
 systemctl restart ps4bot-webhook
 sleep 2
 echo "PS4-Live-Bot: $(systemctl is-active ps4bot-webhook)"
-echo "FERTIG: KI-Kosten werden ab jetzt mitgeschrieben, Bericht jeden Abend um 22 Uhr per Telegram."
+echo "FERTIG: KI-Kosten werden ab jetzt mitgeschrieben, Bericht jeden Abend um 22 Uhr per Telegram und WhatsApp-Gruppe."

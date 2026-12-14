@@ -10,6 +10,7 @@ KI-Kosten mitschreiben und jeden Abend um 22 Uhr (deutsche Zeit) per Telegram me
 2) Bericht:
    python3 ki_kosten.py bericht              -> letzte 24 Stunden + letzte 7 Tage anzeigen
    python3 ki_kosten.py bericht --telegram   -> dasselbe zusaetzlich per Telegram schicken
+   --whatsapp   -> zusaetzlich in die WhatsApp-Gruppe (aus wa_gruppe.json, z. B. "Einkauf")
    --nur-um-22  -> macht nur etwas, wenn es in Deutschland gerade 22 Uhr ist
                    (fuer cron, damit Sommer-/Winterzeit egal ist)
 """
@@ -215,6 +216,17 @@ def telegram(text_):
     print("Telegram:", "gesendet" if r.ok else f"Fehler {r.status_code}")
 
 
+def whatsapp(text_):
+    try:
+        sys.path.insert(0, HERE)
+        import wa_gruppe
+        ok = wa_gruppe.senden(text_, nur_leads=False)
+    except Exception as e:
+        print("WhatsApp: Fehler", e)
+        return
+    print("WhatsApp:", "gesendet" if ok else "nicht gesendet (Gruppe nicht eingerichtet?)")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if not args or args[0] != "bericht":
@@ -226,3 +238,5 @@ if __name__ == "__main__":
     print(text)
     if "--telegram" in args:
         telegram(text)
+    if "--whatsapp" in args:
+        whatsapp(text)
