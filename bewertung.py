@@ -110,13 +110,20 @@ def lohnt_verhandeln(b):
             and bewerte(b["vk"], b["zielpreis"])["gewinn"] >= VERHANDELN_MIN_GEWINN)
 
 
+def biete_zeile(z):
+    return f"🤝 BIETE {euro(z['angebot'])} | {ganz(z['marge'] * 100)} % Marge | {ganz(z['gewinn'])} € Gewinn"
+
+
+def ek_zeile(z):
+    return f"EK bei {euro(z['angebot'])}: {euro(z['ek'])} (inkl. 5 % + 6,99 € Versand)"
+
+
 def verhandeln_nachricht(b, variante, controller, spiele, url, genau_geprueft=False):
     z = bewerte(b["vk"], b["zielpreis"])
-    nachlass = (1 - z["angebot"] / b["angebot"]) * 100
     zeilen = [
-        f"🤝 VERHANDELN | {ganz(z['gewinn'])} € Gewinn bei {b['zielpreis']} €",
+        biete_zeile(z),
         inhalt(variante, controller, spiele),
-        f"Angebot {euro(b['angebot'])} VB | Zielpreis {b['zielpreis']} € ({ganz(nachlass)} % weniger) | VK {euro(b['vk'])}"]
+        f"Angebot {euro(b['angebot'])} VB | {ek_zeile(z)} | VK {euro(b['vk'])}"]
     if not genau_geprueft:
         zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
     return "\n".join(zeilen + [url])
@@ -178,7 +185,7 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     if b["stufe"] == "GELB":
         z = bewerte(b["vk"], b["zielpreis"])
         if ist_vb(ad) and b["angebot"] - b["zielpreis"] >= 3:
-            leise(f"{text}\n🤝 VB: bei {b['zielpreis']} € wären es {ganz(z['gewinn'])} € Gewinn")
+            leise(f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}")
             leise(verkaeufer_text(b))  # eigene Nachricht, damit man sie am Handy leicht kopieren kann
         else:
             leise(text)

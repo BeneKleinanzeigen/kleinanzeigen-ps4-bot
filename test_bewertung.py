@@ -84,7 +84,9 @@ class Ablauf(unittest.TestCase):
     def test_verhandeln(self):
         # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
         self.assertEqual(self.los(100, vb=True), "VERHANDELN")
-        self.assertIn("47 € Gewinn bei 76 €", self.leise[0])
+        self.assertTrue(self.leise[0].startswith(
+            "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
+            "Angebot 100 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
         self.assertIn("76 €", self.leise[1])
         self.assertEqual(self.los(102, vb=True), "ROT")           # zu weit weg
         self.assertEqual(self.los(100), "ROT")                    # Festpreis
@@ -95,6 +97,7 @@ class Ablauf(unittest.TestCase):
     def test_gelb_vb_bekommt_text(self):
         self.assertEqual(self.los(95, vb=True), "GELB")
         self.assertEqual(len(self.leise), 2)
+        self.assertIn("🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nEK bei 76 €: 86,79 €", self.leise[0])
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))
