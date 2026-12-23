@@ -1,6 +1,4 @@
 """Tests fuer bewertung.py:  python3 -m unittest test_bewertung"""
-import os
-import tempfile
 import unittest
 from decimal import Decimal as D
 
@@ -28,13 +26,20 @@ class Rechnen(unittest.TestCase):
         self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", 0, 0, ""))
 
     def test_grenzen(self):
-        # EK = 6,99 bei Preis 0, damit sind die Grenzen exakt einstellbar
-        for vk, stufe in ((D("6.99") / D("0.55") * 4, "TOP"), (D("21.98"), "GELB"), (D("9.32"), "GELB"),
-                          (D("9.31"), "ROT")):
-            self.assertEqual(B.bewerte(vk, 0)["stufe"], stufe, vk)
+        # VK 100: EK 55 / 65 / 80 sind genau 45 / 35 / 20 % Marge
+        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (80, "GELB", "ROT")):
+            preis = (D(ek) - B.VERSAND) / B.GEBUEHR
+            self.assertEqual(B.bewerte(100, preis - D("0.001"))["stufe"], genau)
+            self.assertEqual(B.bewerte(100, preis + D("0.001"))["stufe"], knapp)
+
+    def test_nie_unter_20_euro_gewinn_oder_20_prozent(self):
+        for preis in range(0, 200):
+            for vk in range(60, 300):
+                b = B.bewerte(vk, preis)
+                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 20 and b["gewinn"] * 5 >= vk)
 
     def test_zielpreis_ist_hoechster_gruener_preis(self):
-        for vk in range(45, 400):
+        for vk in range(30, 400):
             z = B.bewerte(vk, 0)["zielpreis"]
             if z:
                 self.assertIn(B.bewerte(vk, z)["stufe"], ("GRUEN", "TOP"), vk)
@@ -62,11 +67,6 @@ class Text(unittest.TestCase):
 
 class Ablauf(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.dir.cleanup)
-        alt = B.SAMMLUNG
-        B.SAMMLUNG = os.path.join(self.dir.name, "rot.jsonl")
-        self.addCleanup(setattr, B, "SAMMLUNG", alt)
         self.laut, self.leise, self.ki = [], [], 0
 
     def los(self, preis, wert=134, **ad):
@@ -78,26 +78,13 @@ class Ablauf(unittest.TestCase):
         return B.verarbeite(ad, B.PREISE, analyse, self.laut.append, self.leise.append, lambda *_: None)
 
     def test_wege(self):
-        self.assertEqual([self.los(p) for p in (50, 70, 85, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
-        self.assertEqual((len(self.laut), len(self.leise), len(B._lies(B.SAMMLUNG))), (2, 1, 1))
+        self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
+        self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))
         self.assertIsNone(self.los(70, wert=0))
-        self.assertEqual((self.ki, self.laut, self.leise, B._lies(B.SAMMLUNG)), (1, [], [], []))
-
-    def test_abend(self):
-        for p in range(100, 180):
-            self.los(p)
-        n = len(B._lies(B.SAMMLUNG))
-        texte = []
-        self.assertGreater(n, 60)
-        self.assertEqual(B.abend(lambda t: len(texte) < 1 and not texte.append(t)), texte[0].count("Zielpreis"))
-        self.assertEqual(len(B._lies(B.SAMMLUNG)), n - texte[0].count("Zielpreis"))  # Rest bleibt liegen
-        B.abend(lambda t: not texte.append(t))
-        self.assertEqual(sum(t.count("Zielpreis") for t in texte), n)
-        self.assertTrue(all(len(t) <= 4096 for t in texte))
-        self.assertEqual(B.abend(texte.append), 0)
+        self.assertEqual((self.ki, self.laut, self.leise), (1, [], []))
 
 
 if __name__ == "__main__":

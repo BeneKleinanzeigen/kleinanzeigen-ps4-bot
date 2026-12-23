@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Patch 6: Bewertung nach prozentualer Marge (bewertung.py) statt der alten 30-EUR-Regel.
-  webhook_server.py  Live-Bot: neue Stufen, neue Nachricht, GELB ohne Ton, ROT abends gesammelt
+  webhook_server.py  Live-Bot: neue Stufen, neue Nachricht, GELB ohne Ton
   pricelist.json     neue Verkaufspreise, margin_threshold entfaellt
 Wii und die Suche nach alten Inseraten bleiben unveraendert. Von jeder Datei wird eine Sicherung angelegt (.vor_bewertung).
 Passt eine Stelle nicht, wird GAR NICHTS geaendert.
@@ -9,6 +9,8 @@ Passt eine Stelle nicht, wird GAR NICHTS geaendert.
   python3 patch_bewertung.py --probe     nur pruefen, nichts aendern
   python3 patch_bewertung.py             einbauen
   python3 patch_bewertung.py --zurueck   alten Stand wiederherstellen
+Laeuft auch, wenn die erste Fassung (mit ROT-Sammlung um 20 Uhr) schon eingebaut ist:
+dann wird nur die Abend-Sammlung wieder entfernt.
 Danach jeweils:  systemctl restart ps4bot-webhook
 """
 import json
@@ -22,7 +24,6 @@ ORDNER = os.environ.get("PS4BOT_ORDNER", "/root/ps4bot")
 MARKE = "# PATCH bewertung"
 ENDUNG = ".vor_bewertung"
 DATEIEN = ("webhook_server.py", "pricelist.json")
-CRON = (f"0 * * * * cd {ORDNER} && python3 bewertung.py abend --nur-um-uhrzeit >> bewertung.log 2>&1")
 
 
 class Passt_nicht(Exception):
@@ -71,10 +72,15 @@ def patch_webhook(src):
     return src[:i] + neu + src[j:]
 
 
-def cron(an):
-    alt = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout.splitlines()
-    zeilen = [z for z in alt if "bewertung.py abend" not in z] + ([CRON] if an else [])
-    subprocess.run(["crontab", "-"], input="\n".join(zeilen) + "\n", text=True, check=True)
+def abend_entfernen():
+    """Cron-Zeile und Sammeldatei der ersten Fassung wegraeumen. Alle anderen Cron-Zeilen bleiben."""
+    alt = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
+    if "bewertung.py abend" in alt:
+        zeilen = [z for z in alt.splitlines() if "bewertung.py abend" not in z]
+        subprocess.run(["crontab", "-"], input="".join(z + "\n" for z in zeilen), text=True, check=True)
+    for name in ("rot_sammlung.jsonl", "rot_sammlung.jsonl.lock"):
+        if os.path.exists(os.path.join(ORDNER, name)):
+            os.remove(os.path.join(ORDNER, name))
 
 
 def main():
@@ -85,7 +91,7 @@ def main():
             sys.exit("ABBRUCH: keine Sicherung von " + ", ".join(fehlt) + ". Es wurde NICHTS geaendert.")
         for d in DATEIEN:
             os.replace(pfad[d] + ENDUNG, pfad[d])
-        cron(False)
+        abend_entfernen()
         print("OK: alter Stand ist wieder da.")
         return
     try:
@@ -93,7 +99,9 @@ def main():
             raise Passt_nicht("bewertung.py fehlt im Ordner")
         src = {d: open(pfad[d], encoding="utf-8").read() for d in DATEIEN}
         if MARKE in src["webhook_server.py"]:
-            print("Patch ist schon drin. Nichts zu tun.")
+            if "--probe" not in sys.argv:
+                abend_entfernen()
+            print("OK: Patch war schon drin, die neuen Grenzen gelten nach dem Neustart.")
             return
         sys.path.insert(0, ORDNER)
         import bewertung
@@ -117,8 +125,8 @@ def main():
             f.write(neu[d])
         shutil.copymode(pfad[d], pfad[d] + ".neu")
         os.replace(pfad[d] + ".neu", pfad[d])
-    cron(True)
-    print(f"OK: Neue Bewertung eingebaut. ROT kommt taeglich um {bewertung.ABEND_STUNDE} Uhr.")
+    abend_entfernen()
+    print("OK: Neue Bewertung eingebaut.")
     print("Jetzt neu starten:  systemctl restart ps4bot-webhook")
 
 

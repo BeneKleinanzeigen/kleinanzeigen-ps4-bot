@@ -4,26 +4,17 @@ Bewertung der PS4-Inserate nach PROZENTUALER MARGE (Bene, 23.12.2026).
 Ersetzt die alte Regel "mindestens 30 EUR Marge".
 
   EK = Angebotspreis x 1,05 + 6,99      Gewinn = VK - EK      Marge = Gewinn / VK
-  TOP  ab 45 % und 15 EUR Gewinn  -> sofort mit Ton
-  GRUEN ab 35 % und 15 EUR Gewinn -> sofort mit Ton
-  GELB ab 25 %                    -> sofort ohne Ton
-  ROT  alles andere               -> gesammelt einmal abends
-  Defekt / gesperrt / keine PS4   -> gar keine Meldung
+  Gemeldet wird nur ab 20 EUR Gewinn, und dann sofort:
+  TOP   ab 45 %  -> mit Ton
+  GRUEN ab 35 %  -> mit Ton
+  GELB  ab 20 %  -> ohne Ton
+  Alles andere (ROT), defekt, gesperrt, keine PS4 -> keine Meldung, nur Protokoll
 
-Aufruf:
-  python3 bewertung.py test                      Rechenbeispiel zeigen
-  python3 bewertung.py abend                     ROT-Sammlung jetzt schicken
-  python3 bewertung.py abend --nur-um-uhrzeit    nur, wenn es in Deutschland ABEND_STUNDE Uhr ist (cron)
+Rechenbeispiel zeigen:  python3 bewertung.py test
 """
-import fcntl
-import json
-import os
 import re
 import sys
-from datetime import datetime
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
-
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---- Einstellungen ----------------------------------------------------------
 PREISE = {
@@ -33,14 +24,12 @@ PREISE = {
 }
 GEBUEHR = Decimal("1.05")
 VERSAND = Decimal("6.99")
-MIN_GEWINN = Decimal("15")
-MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.25")
+MIN_GEWINN = Decimal("20")
+MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.20")
 MARGE_WARNUNG = Decimal("0.60")
-ABEND_STUNDE = 20  # deutsche Zeit
 
 SYMBOL = {"TOP": "🔥", "GRUEN": "🟢", "GELB": "🟡", "ROT": "🔴"}
 NAME = {"PS4": "PS4 Fat", "PS4 Slim": "PS4 Slim", "PS4 Pro": "PS4 Pro"}
-SAMMLUNG = os.path.join(HERE, "rot_sammlung.jsonl")
 
 
 # ---- Rechnen ----------------------------------------------------------------
@@ -50,9 +39,11 @@ def bewerte(vk, angebot):
     ek = angebot * GEBUEHR + VERSAND
     gewinn = vk - ek
     marge = gewinn / vk
-    if marge >= MARGE_TOP and gewinn >= MIN_GEWINN:
+    if gewinn < MIN_GEWINN:
+        stufe = "ROT"
+    elif marge >= MARGE_TOP:
         stufe = "TOP"
-    elif marge >= MARGE_GRUEN and gewinn >= MIN_GEWINN:
+    elif marge >= MARGE_GRUEN:
         stufe = "GRUEN"
     elif marge >= MARGE_GELB:
         stufe = "GELB"
@@ -68,7 +59,8 @@ def gelb_schwelle(angebot):
     """Ab welchem Abstand (VK - Angebot) ist ein Inserat mindestens GELB?
     Damit entscheidet foto_check, ob sich die genaue zweite Foto-Pruefung lohnt."""
     angebot = Decimal(str(angebot or 0))
-    return float((angebot * GEBUEHR + VERSAND) / (1 - MARGE_GELB) - angebot)
+    ek = angebot * GEBUEHR + VERSAND
+    return float(max(ek / (1 - MARGE_GELB), ek + MIN_GEWINN) - angebot)
 
 
 # ---- Texte ------------------------------------------------------------------
@@ -132,7 +124,7 @@ def defekt_oder_gesperrt(titel, beschreibung):
 
 # ---- Ablauf fuer ein neues Inserat (wird von webhook_server.py aufgerufen) ----
 def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
-    """Bewertet ein Inserat und meldet es. Gibt die Stufe zurueck (None = keine Meldung)."""
+    """Bewertet ein Inserat und meldet es. Gibt die Stufe zurueck (ROT/None = keine Meldung)."""
     nr = ad.get("ad_id")
     titel, url = ad.get("title") or "", ad.get("ad_url") or ""
     grund = defekt_oder_gesperrt(titel, ad.get("description"))
@@ -150,93 +142,11 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     text = nachricht(b, a["variante"], a["controller_anzahl"], a["spiele_anzahl"], url)
     log(f"Anzeige {nr}: Angebot {preis} EUR, VK {b['vk']} EUR, EK {b['ek']:.2f} EUR, "
         f"Gewinn {b['gewinn']:.2f} EUR, Marge {b['marge'] * 100:.1f} % -> {b['stufe']} | {a.get('begruendung')}")
-    if b["stufe"] == "ROT":
-        rot_merken({"marge": float(b["marge"]), "text": text})
-    elif b["stufe"] == "GELB":
+    if b["stufe"] == "GELB":
         leise(text)
-    else:
+    elif b["stufe"] != "ROT":
         laut(text)
     return b["stufe"]
-
-
-# ---- ROT-Sammlung -----------------------------------------------------------
-def _sperre():
-    f = open(SAMMLUNG + ".lock", "w")
-    fcntl.flock(f, fcntl.LOCK_EX)
-    return f
-
-
-def _lies(pfad):
-    try:
-        with open(pfad, encoding="utf-8") as f:
-            return [json.loads(z) for z in f if z.strip()]
-    except FileNotFoundError:
-        return []
-
-
-def _schreibe(pfad, eintraege):
-    with open(pfad + ".tmp", "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in eintraege)
-    os.replace(pfad + ".tmp", pfad)
-
-
-def rot_merken(eintrag):
-    with _sperre():
-        with open(SAMMLUNG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
-
-
-def abend(sende):
-    """Schickt alle gesammelten roten Inserate, die besten zuerst. sende(text) -> True bei Erfolg.
-    Was nicht verschickt werden konnte, bleibt fuer den naechsten Abend liegen."""
-    with _sperre():
-        alle = _lies(SAMMLUNG)
-    if not alle:
-        return 0
-    offen = sorted(alle, key=lambda e: -e["marge"])
-    kopf = f"🔴 ROT heute: {len(offen)} {'Inserat' if len(offen) == 1 else 'Inserate'}"
-    geschickt = []
-    while offen:
-        text, paket = kopf, []
-        while offen and (not paket or len(text) + len(offen[0]["text"]) < 3800):
-            text += "\n\n" + offen[0]["text"]
-            paket.append(offen.pop(0))
-        if not sende(text):
-            break
-        geschickt += paket
-        kopf = "🔴 ROT heute (weiter)"
-    with _sperre():
-        rest = _lies(SAMMLUNG)  # inzwischen koennen neue dazugekommen sein
-        for e in geschickt:
-            rest.remove(e)
-        _schreibe(SAMMLUNG, rest)
-    return len(geschickt)
-
-
-def _sende_telegram(text):
-    import requests
-    env = dict(os.environ)
-    pfad = os.path.join(HERE, ".env")
-    if os.path.exists(pfad):
-        for z in open(pfad, encoding="utf-8"):
-            if "=" in z and not z.strip().startswith("#"):
-                k, v = z.strip().split("=", 1)
-                env.setdefault(k.replace("export ", "").strip(), v.strip().strip('"').strip("'"))
-    token = env.get("TELEGRAM_BOT_TOKEN") or env.get("TG_TOKEN")
-    chat = env.get("TELEGRAM_CHAT_ID_FILTERED")
-    if not token or not chat:
-        print("Telegram-Zugang nicht in .env gefunden")
-        return False
-    try:
-        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=20,
-                          data={"chat_id": chat, "text": text, "disable_web_page_preview": True,
-                                "disable_notification": True})
-    except requests.RequestException as e:
-        print("Telegram nicht erreichbar:", type(e).__name__)
-        return False
-    if not r.ok:
-        print("Telegram Fehler:", r.status_code, r.text[:200])
-    return r.ok
 
 
 def _test():
@@ -248,13 +158,7 @@ def _test():
 
 
 if __name__ == "__main__":
-    befehl = sys.argv[1] if len(sys.argv) > 1 else ""
-    if befehl == "test":
+    if sys.argv[1:] == ["test"]:
         _test()
-    elif befehl == "abend":
-        from zoneinfo import ZoneInfo
-        jetzt = datetime.now(ZoneInfo("Europe/Berlin"))
-        if "--nur-um-uhrzeit" not in sys.argv or jetzt.hour == ABEND_STUNDE:
-            print(f"{jetzt:%d.%m. %H:%M} ROT-Sammlung: {abend(_sende_telegram)} Inserate geschickt")
     else:
         print(__doc__)
