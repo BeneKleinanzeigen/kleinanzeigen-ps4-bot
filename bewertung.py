@@ -8,6 +8,8 @@ Ersetzt die alte Regel "mindestens 30 EUR Marge".
   TOP   ab 45 %  -> mit Ton
   GRUEN ab 35 %  -> mit Ton
   GELB  ab 20 %  -> ohne Ton
+  Verhandeln: VB-Inserat verfehlt die Grenzen knapp, lohnt sich aber zum Zielpreis -> ohne Ton,
+  mit fertigem Text fuer den Verkaeufer. Der Bot schreibt nie selbst an Verkaeufer.
   Alles andere (ROT), defekt, gesperrt, keine PS4 -> keine Meldung, nur Protokoll
 
 Rechenbeispiel zeigen:  python3 bewertung.py test
@@ -27,6 +29,8 @@ VERSAND = Decimal("6.99")
 MIN_GEWINN = Decimal("20")
 MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.20")
 MARGE_WARNUNG = Decimal("0.60")
+VERHANDELN_MAX_NACHLASS = Decimal("0.25")  # Zielpreis hoechstens 25 % unter dem Angebot
+VERHANDELN_MIN_GEWINN = Decimal("30")      # Gewinn, wenn der Zielpreis klappt
 
 SYMBOL = {"TOP": "🔥", "GRUEN": "🟢", "GELB": "🟡", "ROT": "🔴"}
 NAME = {"PS4": "PS4 Fat", "PS4 Slim": "PS4 Slim", "PS4 Pro": "PS4 Pro"}
@@ -94,6 +98,35 @@ def nachricht(b, variante, controller, spiele, url):
     return "\n".join(zeilen)
 
 
+# ---- Verhandeln -------------------------------------------------------------
+def ist_vb(ad):
+    preis = ad.get("price") or {}
+    return preis.get("negotiable") is True or str(preis.get("price_type")).upper() == "NEGOTIABLE"
+
+
+def lohnt_verhandeln(b):
+    """Fuer Inserate, die zum Angebotspreis kein Lead sind."""
+    return (b["zielpreis"] >= b["angebot"] * (1 - VERHANDELN_MAX_NACHLASS)
+            and bewerte(b["vk"], b["zielpreis"])["gewinn"] >= VERHANDELN_MIN_GEWINN)
+
+
+def verhandeln_nachricht(b, variante, controller, spiele, url, genau_geprueft=False):
+    z = bewerte(b["vk"], b["zielpreis"])
+    nachlass = (1 - z["angebot"] / b["angebot"]) * 100
+    zeilen = [
+        f"🤝 VERHANDELN | {ganz(z['gewinn'])} € Gewinn bei {b['zielpreis']} €",
+        inhalt(variante, controller, spiele),
+        f"Angebot {euro(b['angebot'])} VB | Zielpreis {b['zielpreis']} € ({ganz(nachlass)} % weniger) | VK {euro(b['vk'])}"]
+    if not genau_geprueft:
+        zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
+    return "\n".join(zeilen + [url])
+
+
+def verkaeufer_text(b):
+    return (f"Hallo, ich interessiere mich für deine PS4. Würdest du sie mir für {b['zielpreis']} € "
+            "plus Versand verkaufen? Ich könnte direkt bezahlen. Viele Grüße")
+
+
 # ---- Defekt / gesperrt im Text ----------------------------------------------
 _PROBLEM = re.compile(
     r"defekt\w*|kaputt\w*|bastler\w*|ersatzteil\w*|"
@@ -143,7 +176,18 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     log(f"Anzeige {nr}: Angebot {preis} EUR, VK {b['vk']} EUR, EK {b['ek']:.2f} EUR, "
         f"Gewinn {b['gewinn']:.2f} EUR, Marge {b['marge'] * 100:.1f} % -> {b['stufe']} | {a.get('begruendung')}")
     if b["stufe"] == "GELB":
-        leise(text)
+        z = bewerte(b["vk"], b["zielpreis"])
+        if ist_vb(ad) and b["angebot"] - b["zielpreis"] >= 3:
+            leise(f"{text}\n🤝 VB: bei {b['zielpreis']} € wären es {ganz(z['gewinn'])} € Gewinn")
+            leise(verkaeufer_text(b))  # eigene Nachricht, damit man sie am Handy leicht kopieren kann
+        else:
+            leise(text)
+    elif b["stufe"] == "ROT" and ist_vb(ad) and lohnt_verhandeln(b):
+        genau = "+ claude-" in str(a.get("begruendung"))  # foto_check nennt dann beide Modelle
+        leise(verhandeln_nachricht(b, a["variante"], a["controller_anzahl"], a["spiele_anzahl"], url, genau))
+        leise(verkaeufer_text(b))
+        log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
+        return "VERHANDELN"
     elif b["stufe"] != "ROT":
         laut(text)
     return b["stufe"]

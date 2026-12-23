@@ -69,17 +69,32 @@ class Ablauf(unittest.TestCase):
     def setUp(self):
         self.laut, self.leise, self.ki = [], [], 0
 
-    def los(self, preis, wert=134, **ad):
+    def los(self, preis, wert=134, vb=False, **ad):
         def analyse(ad, pl):
             self.ki += 1
             return {"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10, "gesamtwert": wert}
         ad = {"ad_id": 1, "title": "PS4 Slim", "ad_url": "https://www.kleinanzeigen.de/1",
-              "price": {"amount": preis}, **ad}
+              "price": {"amount": preis, "price_type": "NEGOTIABLE" if vb else "FIXED", "negotiable": vb}, **ad}
         return B.verarbeite(ad, B.PREISE, analyse, self.laut.append, self.leise.append, lambda *_: None)
 
     def test_wege(self):
         self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
         self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
+
+    def test_verhandeln(self):
+        # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
+        self.assertEqual(self.los(100, vb=True), "VERHANDELN")
+        self.assertIn("47 € Gewinn bei 76 €", self.leise[0])
+        self.assertIn("76 €", self.leise[1])
+        self.assertEqual(self.los(102, vb=True), "ROT")           # zu weit weg
+        self.assertEqual(self.los(100), "ROT")                    # Festpreis
+        self.assertEqual(self.los(45, wert=70, vb=True), "ROT")   # unter 30 EUR Gewinn zum Zielpreis
+        self.assertIsNone(self.los(100, vb=True, description="defekt"))
+        self.assertEqual((len(self.leise), self.laut), (2, []))
+
+    def test_gelb_vb_bekommt_text(self):
+        self.assertEqual(self.los(95, vb=True), "GELB")
+        self.assertEqual(len(self.leise), 2)
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))
