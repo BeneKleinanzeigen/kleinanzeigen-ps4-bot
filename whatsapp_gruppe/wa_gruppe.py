@@ -6,6 +6,7 @@ Hilfsprogramm fuer die WhatsApp-Gruppe (ueber WAHA auf dem Server).
   python3 wa_gruppe.py gruppen           -> zeigt alle Gruppen der Zweitnummer
   python3 wa_gruppe.py waehlen 2         -> nimmt Gruppe Nr. 2 aus der Liste als Lead-Gruppe
   python3 wa_gruppe.py test              -> schickt eine Testnachricht in die Lead-Gruppe
+  python3 wa_gruppe.py check             -> prueft Verbindung, Patches und letzte Sendungen
 
 Der Bot (webhook_server.py) nutzt die Funktion senden() aus dieser Datei.
 """
@@ -49,24 +50,47 @@ def telegram_zu_whatsapp(text):
     return html.unescape(t).strip()
 
 
-def senden(text, nur_leads=True):
-    """Schickt text in die Lead-Gruppe. Gibt True/False zurueck, wirft nie eine Ausnahme."""
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wa_gruppe.log")
+
+
+def _log(zeile):
     try:
-        if nur_leads and "kleinanzeigen.de" not in str(text):
-            return False  # nur echte Leads (mit Link) in die Gruppe, keine Fehler-/Statusmeldungen
-        k = konfig()
-        if not k.get("gruppe_id"):
-            return False
-        _api(k, "POST", "/api/sendText",
-             {"session": k.get("session", "default"), "chatId": k["gruppe_id"],
-              "text": telegram_zu_whatsapp(text), "linkPreview": True})
-        return True
-    except Exception as e:  # der Bot darf wegen WhatsApp nie abstuerzen
+        import time as _t
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(_t.strftime("%d.%m. %H:%M:%S ") + zeile + "\n")
+    except Exception:
+        pass
+
+
+def senden(text, nur_leads=True, versuche=4):
+    """Schickt text in die Lead-Gruppe. Gibt True/False zurueck, wirft nie eine Ausnahme.
+    Bei Fehlern bis zu 4 Versuche (nach 3, 10, 30 Sekunden). Jeder Versand steht in wa_gruppe.log."""
+    import time as _t
+    if nur_leads and "kleinanzeigen.de" not in str(text):
+        return False  # nur echte Leads (mit Link) in die Gruppe, keine Fehler-/Statusmeldungen
+    link = (re.search(r"https?://\S*kleinanzeigen\.de\S*", str(text)) or [""])[0][:120]
+    fehler = ""
+    for nr in range(versuche):
         try:
-            print("WhatsApp-Gruppe: Senden fehlgeschlagen:", e, file=sys.stderr, flush=True)
-        except Exception:
-            pass
-        return False
+            k = konfig()
+            if not k.get("gruppe_id"):
+                _log("NICHT GESENDET (keine Gruppe gewaehlt) " + link)
+                return False
+            _api(k, "POST", "/api/sendText",
+                 {"session": k.get("session", "default"), "chatId": k["gruppe_id"],
+                  "text": telegram_zu_whatsapp(text), "linkPreview": True}, timeout=30)
+            _log(f"OK{' (Versuch ' + str(nr + 1) + ')' if nr else ''} {link}")
+            return True
+        except Exception as e:  # der Bot darf wegen WhatsApp nie abstuerzen
+            fehler = str(e)[:200]
+            if nr < versuche - 1:
+                _t.sleep((3, 10, 30)[min(nr, 2)])
+    _log(f"FEHLER nach {versuche} Versuchen: {fehler} {link}")
+    try:
+        print("WhatsApp-Gruppe: Senden fehlgeschlagen:", fehler, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+    return False
 
 
 def _gruppen(k):
@@ -109,6 +133,27 @@ def main():
             json.dump(k, f, indent=2)
         print(f"OK: Leads gehen ab jetzt in die Gruppe \"{name}\".")
         print("Test:  python3 /root/ps4bot/wa_gruppe.py test")
+    elif befehl == "check":
+        ordner = os.path.dirname(os.path.abspath(__file__))
+        try:
+            s = _api(k, "GET", f"/api/sessions/{k.get('session', 'default')}")
+            print("WhatsApp-Verbindung:", s.get("status"))
+        except Exception as e:
+            print("WhatsApp-Verbindung: NICHT ERREICHBAR", e)
+        print("Lead-Gruppe:", k.get("gruppe_name") or "KEINE")
+        for datei, was in (("webhook_server.py", "PS4-Live"), ("altleads.py", "Wii-Live + alte Inserate")):
+            try:
+                drin = "# PATCH wa_gruppe" in open(os.path.join(ordner, datei), encoding="utf-8").read()
+            except OSError:
+                drin = False
+            print(f"{was} -> WhatsApp:", "JA" if drin else "NEIN (Patch fehlt)")
+        try:
+            zeilen = open(LOG, encoding="utf-8").read().splitlines()
+            print(f"Versand-Protokoll: {sum('OK' in z for z in zeilen)} OK, {sum('FEHLER' in z for z in zeilen)} Fehler")
+            for z in zeilen[-5:]:
+                print("  ", z)
+        except OSError:
+            print("Versand-Protokoll: noch leer")
     elif befehl == "test":
         ok = senden("<b>Test</b> vom Lead-Bot. Wenn du das siehst, klappt alles. 👍\n"
                     "https://www.kleinanzeigen.de", nur_leads=False)
