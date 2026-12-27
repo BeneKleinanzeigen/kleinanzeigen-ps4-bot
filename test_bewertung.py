@@ -1,6 +1,7 @@
 """Tests fuer bewertung.py:  python3 -m unittest test_bewertung"""
 import unittest
 from decimal import Decimal as D
+from unittest import mock
 
 import bewertung as B
 
@@ -18,12 +19,12 @@ class Rechnen(unittest.TestCase):
         self.assertEqual(f"{b['marge'] * 100:.1f}", "41.7")
 
     def test_nachricht(self):
-        self.assertEqual(B.nachricht(B.bewerte(138, 70), "PS4 Slim", 2, 10, "LINK"),
+        self.assertEqual(B.nachricht(B.bewerte(138, 70), B.inhalt("PS4 Slim", 2, 10), "LINK"),
                          "🟢 42 % | 58 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
                          "Angebot 70 € | EK 80,49 € | VK 138 € | Zielpreis bis 78 €\nLINK")
 
     def test_warnung_ab_60_prozent(self):
-        self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", 0, 0, ""))
+        self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", ""))
 
     def test_grenzen(self):
         # VK 100: EK 55 / 65 / 80 sind genau 45 / 35 / 20 % Marge
@@ -67,7 +68,10 @@ class Text(unittest.TestCase):
 
 class Ablauf(unittest.TestCase):
     def setUp(self):
-        self.laut, self.leise, self.ki = [], [], 0
+        self.laut, self.leise, self.gruppe, self.ki = [], [], [], 0
+        ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.append)
+        ersatz.start()
+        self.addCleanup(ersatz.stop)
 
     def los(self, preis, wert=134, vb=False, **ad):
         def analyse(ad, pl):
@@ -80,6 +84,7 @@ class Ablauf(unittest.TestCase):
     def test_wege(self):
         self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
         self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
+        self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
 
     def test_verhandeln(self):
         # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
@@ -93,6 +98,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(self.los(45, wert=70, vb=True), "ROT")   # unter 30 EUR Gewinn zum Zielpreis
         self.assertIsNone(self.los(100, vb=True, description="defekt"))
         self.assertEqual((len(self.leise), self.laut), (2, []))
+        self.assertEqual(self.gruppe, self.leise)
 
     def test_gelb_vb_bekommt_text(self):
         self.assertEqual(self.los(95, vb=True), "GELB")

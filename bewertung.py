@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bewertung der PS4-Inserate nach PROZENTUALER MARGE (Bene, 23.12.2026).
+Bewertung der PS4- und Wii-Inserate nach PROZENTUALER MARGE (Bene, 23.12.2026).
 Ersetzt die alte Regel "mindestens 30 EUR Marge".
 
   EK = Angebotspreis x 1,05 + 6,99      Gewinn = VK - EK      Marge = Gewinn / VK
@@ -8,6 +8,7 @@ Ersetzt die alte Regel "mindestens 30 EUR Marge".
   TOP   ab 45 %  -> mit Ton
   GRUEN ab 35 %  -> mit Ton
   GELB  ab 20 %  -> ohne Ton
+  Alle Meldungen gehen auch in die WhatsApp-Gruppe.
   Verhandeln: VB-Inserat verfehlt die Grenzen knapp, lohnt sich aber zum Zielpreis -> ohne Ton,
   mit fertigem Text fuer den Verkaeufer. Der Bot schreibt nie selbst an Verkaeufer.
   Alles andere (ROT), defekt, gesperrt, keine PS4 -> keine Meldung, nur Protokoll
@@ -85,15 +86,18 @@ def inhalt(variante, controller, spiele):
     return ", ".join(teile)
 
 
-def nachricht(b, variante, controller, spiele, url):
+def nachricht(b, was, url, hinweis=""):
+    """was = erkannter Inhalt als Text, hinweis = optionale Zusatzzeile."""
     zeilen = [
         f"{SYMBOL[b['stufe']]} {ganz(b['marge'] * 100)} % | {ganz(b['gewinn'])} € Gewinn",
-        inhalt(variante, controller, spiele),
+        was,
         f"Angebot {euro(b['angebot'])} | EK {euro(b['ek'])} | VK {euro(b['vk'])} | "
         f"Zielpreis bis {b['zielpreis']} €",
     ]
     if b["warnung"]:
         zeilen.append("⚠️ Betrug/Defekt prüfen")
+    if hinweis:
+        zeilen.append(hinweis)
     zeilen.append(url)
     return "\n".join(zeilen)
 
@@ -118,20 +122,60 @@ def ek_zeile(z):
     return f"EK bei {euro(z['angebot'])}: {euro(z['ek'])} (inkl. 5 % + 6,99 € Versand)"
 
 
-def verhandeln_nachricht(b, variante, controller, spiele, url, genau_geprueft=False):
+def verhandeln_nachricht(b, was, url, genau_geprueft=False, hinweis=""):
     z = bewerte(b["vk"], b["zielpreis"])
     zeilen = [
         biete_zeile(z),
-        inhalt(variante, controller, spiele),
+        was,
         f"Angebot {euro(b['angebot'])} VB | {ek_zeile(z)} | VK {euro(b['vk'])}"]
     if not genau_geprueft:
         zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
+    if hinweis:
+        zeilen.append(hinweis)
     return "\n".join(zeilen + [url])
 
 
-def verkaeufer_text(b):
-    return (f"Hallo, ich interessiere mich für deine PS4. Würdest du sie mir für {b['zielpreis']} € "
+def verkaeufer_text(b, geraet="PS4"):
+    return (f"Hallo, ich interessiere mich für deine {geraet}. Würdest du sie mir für {b['zielpreis']} € "
             "plus Versand verkaufen? Ich könnte direkt bezahlen. Viele Grüße")
+
+
+# ---- Melden (gemeinsam fuer PS4 und Wii) --------------------------------------
+def in_gruppe(text):
+    """In die WhatsApp-Gruppe. Dort gibt es kein "ohne Ton". Ein Fehler darf den Bot nie aufhalten."""
+    try:
+        import wa_gruppe
+        if not wa_gruppe.senden(text, nur_leads=False):  # der Verkaeufer-Text hat keinen Link
+            print("WhatsApp-Gruppe: nicht gesendet:", text.splitlines()[0])
+    except Exception as e:
+        print("WhatsApp-Gruppe:", e)
+
+
+def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="", gruppe=None):
+    """Schickt die passende Nachricht zur Bewertung b. Gibt die Stufe zurueck (ROT = keine Meldung).
+    laut:   Telegram mit Ton, schickt selbst schon in die WhatsApp-Gruppe
+    leise:  nur Telegram ohne Ton, darum geht dasselbe hier zusaetzlich an gruppe"""
+    if gruppe:
+        telegram_leise = leise
+
+        def leise(text):
+            telegram_leise(text)
+            gruppe(text)
+    if b["stufe"] in ("TOP", "GRUEN"):
+        laut(nachricht(b, was, url, hinweis))
+    elif b["stufe"] == "GELB":
+        text = nachricht(b, was, url, hinweis)
+        if vb and b["angebot"] - b["zielpreis"] >= 3:
+            z = bewerte(b["vk"], b["zielpreis"])
+            leise(f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}")
+            leise(verkaeufer_text(b, geraet))  # eigene Nachricht, damit man sie am Handy leicht kopieren kann
+        else:
+            leise(text)
+    elif vb and lohnt_verhandeln(b):
+        leise(verhandeln_nachricht(b, was, url, genau_geprueft, hinweis))
+        leise(verkaeufer_text(b, geraet))
+        return "VERHANDELN"
+    return b["stufe"]
 
 
 # ---- Defekt / gesperrt im Text ----------------------------------------------
@@ -179,31 +223,20 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
         log(f"Anzeige {nr}: kein Lead, {a.get('begruendung') or 'Wert 0'}")
         return None
     b = bewerte(a["gesamtwert"], preis)
-    text = nachricht(b, a["variante"], a["controller_anzahl"], a["spiele_anzahl"], url)
     log(f"Anzeige {nr}: Angebot {preis} EUR, VK {b['vk']} EUR, EK {b['ek']:.2f} EUR, "
         f"Gewinn {b['gewinn']:.2f} EUR, Marge {b['marge'] * 100:.1f} % -> {b['stufe']} | {a.get('begruendung')}")
-    if b["stufe"] == "GELB":
-        z = bewerte(b["vk"], b["zielpreis"])
-        if ist_vb(ad) and b["angebot"] - b["zielpreis"] >= 3:
-            leise(f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}")
-            leise(verkaeufer_text(b))  # eigene Nachricht, damit man sie am Handy leicht kopieren kann
-        else:
-            leise(text)
-    elif b["stufe"] == "ROT" and ist_vb(ad) and lohnt_verhandeln(b):
-        genau = "+ claude-" in str(a.get("begruendung"))  # foto_check nennt dann beide Modelle
-        leise(verhandeln_nachricht(b, a["variante"], a["controller_anzahl"], a["spiele_anzahl"], url, genau))
-        leise(verkaeufer_text(b))
+    genau = "+ claude-" in str(a.get("begruendung"))  # foto_check nennt dann beide Modelle
+    stufe = melden(b, inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), url,
+                   ist_vb(ad), genau, laut, leise, gruppe=in_gruppe)
+    if stufe == "VERHANDELN":
         log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
-        return "VERHANDELN"
-    elif b["stufe"] != "ROT":
-        laut(text)
-    return b["stufe"]
+    return stufe
 
 
 def _test():
     vk = PREISE["console"]["PS4 Slim"] + 2 * PREISE["controller"]["schwarz"] + 10 * PREISE["game_flat_price"]
     b = bewerte(vk, 70)
-    print(nachricht(b, "PS4 Slim", 2, 10, "[Link]"))
+    print(nachricht(b, inhalt("PS4 Slim", 2, 10), "[Link]"))
     print(f"\nVK {euro(b['vk'])}, EK {euro(b['ek'])}, Gewinn {euro(b['gewinn'])}, "
           f"Marge {b['marge'] * 100:.1f} %, {b['stufe']}, Zielpreis {b['zielpreis']} €")
 
