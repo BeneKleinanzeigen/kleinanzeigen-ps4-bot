@@ -15,9 +15,12 @@ Ersetzt die alte Regel "mindestens 30 EUR Marge".
 
 Rechenbeispiel zeigen:  python3 bewertung.py test
 """
+import json
+import os
 import re
 import sys
 import threading
+import time
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 # ---- Einstellungen ----------------------------------------------------------
@@ -181,7 +184,23 @@ def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="
         leise(t)
     if gruppe and leise_texte:
         gruppe(leise_texte)
+    if stufe in ("TOP", "GRUEN") or leise_texte:
+        lead_merken(stufe, geraet, url, b)
     return stufe
+
+
+LEADS_DATEI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leads_gemeldet.jsonl")
+
+
+def lead_merken(stufe, geraet, url, b):
+    """Gemeldeten Lead fuer den Abendbericht (ki_kosten.py) notieren. Wirft nie einen Fehler."""
+    try:
+        zeile = {"t": int(time.time()), "stufe": stufe, "geraet": "Wii" if "wii" in str(geraet).lower() else "PS4",
+                 "url": url, "angebot": float(b["angebot"]), "gewinn": float(b["gewinn"])}
+        with open(LEADS_DATEI, "a", encoding="utf-8") as f:
+            f.write(json.dumps(zeile) + "\n")
+    except Exception:
+        pass
 
 
 # ---- Defekt / gesperrt im Text ----------------------------------------------

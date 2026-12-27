@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATEI = os.path.join(HERE, "ki_kosten.jsonl")
+LEADS = os.path.join(HERE, "leads_gemeldet.jsonl")   # schreibt bewertung.py bei jeder Meldung
 
 # US-Dollar pro 1 Million Tokens (Eingabe, Ausgabe), Anthropic-Listenpreise Stand Nov 2026
 PREISE = {
@@ -120,10 +121,10 @@ def berlin_jetzt():
         return datetime.now()
 
 
-def lade():
+def lade(datei=DATEI):
     out = []
     try:
-        for z in open(DATEI, encoding="utf-8"):
+        for z in open(datei, encoding="utf-8"):
             try:
                 out.append(json.loads(z))
             except Exception:
@@ -145,6 +146,31 @@ def kurz(modell):
         if n in (modell or ""):
             return n.capitalize()
     return modell or "?"
+
+
+LEAD_SYMBOL = [("TOP", "🔥"), ("GRUEN", "🟢"), ("GELB", "🟡"), ("VERHANDELN", "🤝")]
+
+
+def lead_zeilen(ab, kosten_usd):
+    """Gemeldete Leads seit ab (Zeitstempel), je Geraet und Stufe; jedes Inserat nur einmal."""
+    je_url = {}
+    for z in lade(LEADS):
+        if z.get("t", 0) >= ab:
+            je_url[z.get("url") or id(z)] = z   # spaetere Meldung (z. B. billiger) zaehlt
+    leads = list(je_url.values())
+    if not leads:
+        return ["Gemeldete Leads: keine"]
+    aus = [f"Gemeldete Leads: {len(leads)}"]
+    for geraet in ("PS4", "Wii"):
+        eigene = [z for z in leads if z.get("geraet") == geraet]
+        if eigene:
+            teile = [f"{sym} {sum(1 for z in eigene if z.get('stufe') == st)}" for st, sym in LEAD_SYMBOL
+                     if any(z.get("stufe") == st for z in eigene)]
+            aus.append(f"• {geraet}: {len(eigene)} ({'  '.join(teile)})")
+    gut = sum(1 for z in leads if z.get("stufe") in ("TOP", "GRUEN"))
+    if gut:
+        aus.append(f"Davon richtig gut (🔥/🟢): {gut}, KI-Kosten pro gutem Lead ca. {eur(kosten_usd / gut)}")
+    return aus
 
 
 def bericht():
@@ -180,17 +206,21 @@ def bericht():
             mod = ", ".join(f"{m} {eur(v)}" for m, v in sorted(d["modelle"].items(), key=lambda x: -x[1]))
             zeilen.append(f"• {name}: {eur(d['usd'])} ({d['n']} Anfragen; {mod})")
 
+    zeilen += ["", *lead_zeilen(start_24h, summe)]
+
     # letzte 7 Tage (Abend 22 Uhr bis Abend 22 Uhr)
     zeilen.append("")
     zeilen.append("Letzte 7 Tage:")
+    leads_alle = lade(LEADS)
     for i in range(7):
         ende = ts - i * 24 * 3600
         anfang = ende - 24 * 3600
         if ende < erste:
             break
         s = sum(z.get("usd", 0) for z in alle if anfang <= z.get("t", 0) < ende)
+        n = len({z.get("url") for z in leads_alle if anfang <= z.get("t", 0) < ende})
         d = datetime.fromtimestamp(ende, jetzt.tzinfo) if jetzt.tzinfo else datetime.fromtimestamp(ende)
-        zeilen.append(f"• bis {WOCHENTAG[d.weekday()]} {d:%d.%m.} 22 Uhr: {eur(s)}")
+        zeilen.append(f"• bis {WOCHENTAG[d.weekday()]} {d:%d.%m.} 22 Uhr: {eur(s)}, {n} Leads")
     zeilen.append("")
     zeilen.append("(geschaetzt aus den Token-Zahlen; die Abrechnung bei Anthropic kann leicht abweichen)")
     return "\n".join(zeilen)

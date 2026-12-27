@@ -5,6 +5,8 @@ from unittest import mock
 
 import bewertung as B
 
+B.LEADS_DATEI = "/dev/null"  # Tests sollen nichts in die echte Lead-Liste schreiben
+
 
 class Rechnen(unittest.TestCase):
     def test_beispiel_mit_17_euro_controller(self):

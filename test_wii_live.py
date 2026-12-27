@@ -6,6 +6,8 @@ from unittest import mock
 
 import wii_live as L
 
+L.B.LEADS_DATEI = "/dev/null"  # Tests sollen nichts in die echte Lead-Liste schreiben
+
 HTML = '<h2 id="viewad-price">{preis}</h2><p id="viewad-description-text">{text}</p>'
 
 
