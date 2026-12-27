@@ -1,0 +1,58 @@
+"""Tests fuer die Wii-Bewertung. Braucht altleads.py, foto_check.py und wii_altleads.py:
+  python3 -m unittest test_wii_live"""
+import unittest
+from datetime import datetime
+from unittest import mock
+
+import wii_live as L
+
+L.B.LEADS_DATEI = "/dev/null"  # Tests sollen nichts in die echte Lead-Liste schreiben
+
+HTML = '<h2 id="viewad-price">{preis}</h2><p id="viewad-description-text">{text}</p>'
+
+
+class WiiLive(unittest.TestCase):
+    def los(self, preis, wert=100.0, vb=False, text="Alles funktioniert", modell="haiku + opus", direkt=True):
+        self.laut, self.leise, self.schwelle = [], [], None
+        a = {"id": "1", "titel": "Nintendo Wii Set", "url": "https://www.kleinanzeigen.de/1", "preis": preis,
+             "preis_text": f"{preis} €" + (" VB" if vb else ""), "direkt": direkt}
+        html = HTML.format(preis=a["preis_text"], text=text)
+
+        def pruefe(urls, p, schwelle, key):
+            self.schwelle = schwelle
+            return {"variante": "Wii", "wert": wert, "grund": None, "modell": modell,
+                    "teile": ["2x Wiimote (Wii-Logo)"], "spiele": ["Mario Kart"], "sonstige": 1}, "3 Fotos"
+        with mock.patch.object(L.A, "hole_detail", return_value=html), mock.patch.object(L.A.time, "sleep"), \
+                mock.patch.object(L.W, "pruefe", pruefe):
+            lead, self.text, a = L.pruefe_inserat(a, {"ANTHROPIC_API_KEY": "x"}, datetime.now())
+        return L.melde(a, self.laut.append, self.leise.append) if lead else None
+
+    def test_stufen(self):
+        self.assertEqual([self.los(p) for p in (45, 54, 68, 72)], ["TOP", "GRUEN", "GELB", None])
+
+    def test_format(self):
+        self.los(54)
+        self.assertEqual(self.laut, ["🟢 36 % | 36 € Gewinn\nWii, 2x Wiimote (Wii-Logo), Mario Kart, + 1 andere Spiele\n"
+                                     "Angebot 54 € | EK 63,69 € | VK 100 € | Zielpreis bis 55 €\n"
+                                     "https://www.kleinanzeigen.de/1"])
+        self.los(54, direkt=False)
+        self.assertIn("ohne Sicher bezahlen", self.laut[0])
+
+    def test_unter_20_euro_gewinn_kein_lead(self):
+        self.assertIsNone(self.los(25, wert=50))   # 32,5 % aber nur 16,76 EUR
+
+    def test_verhandeln(self):
+        self.assertEqual(self.los(72, vb=True), "VERHANDELN")
+        self.assertIn("deine Wii", self.leise[1])
+        self.assertIsNone(self.los(72, vb=True, modell="haiku"))
+        self.assertIsNone(self.los(90, vb=True))
+        self.assertEqual(self.los(68, vb=True), "GELB")
+        self.assertEqual(len(self.leise), 2)
+
+    def test_defekt_ohne_ki(self):
+        self.assertIsNone(self.los(45, text="Laufwerk funktioniert nicht"))
+        self.assertIsNone(self.schwelle)
+
+
+if __name__ == "__main__":
+    unittest.main()
