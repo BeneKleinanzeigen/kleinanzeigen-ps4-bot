@@ -1,0 +1,115 @@
+"""Tests fuer bewertung.py:  python3 -m unittest test_bewertung"""
+import unittest
+from decimal import Decimal as D
+from unittest import mock
+
+import bewertung as B
+
+
+class Rechnen(unittest.TestCase):
+    def test_beispiel_mit_17_euro_controller(self):
+        b = B.bewerte(70 + 2 * 17 + 10 * 3, 70)
+        self.assertEqual((b["vk"], b["ek"], b["gewinn"], b["stufe"], b["zielpreis"]),
+                         (134, D("80.49"), D("53.51"), "GRUEN", 76))
+        self.assertEqual(f"{b['marge'] * 100:.1f}", "39.9")
+
+    def test_formeln_mit_vk_138_aus_der_vorgabe(self):
+        b = B.bewerte(138, 70)
+        self.assertEqual((b["ek"], b["gewinn"], b["stufe"], b["zielpreis"]), (D("80.49"), D("57.51"), "GRUEN", 78))
+        self.assertEqual(f"{b['marge'] * 100:.1f}", "41.7")
+
+    def test_nachricht(self):
+        self.assertEqual(B.nachricht(B.bewerte(138, 70), B.inhalt("PS4 Slim", 2, 10), "LINK"),
+                         "🟢 42 % | 58 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
+                         "Angebot 70 € | EK 80,49 € | VK 138 € | Zielpreis bis 78 €\nLINK")
+
+    def test_warnung_ab_60_prozent(self):
+        self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", ""))
+
+    def test_grenzen(self):
+        # VK 100: EK 55 / 65 / 80 sind genau 45 / 35 / 20 % Marge
+        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (80, "GELB", "ROT")):
+            preis = (D(ek) - B.VERSAND) / B.GEBUEHR
+            self.assertEqual(B.bewerte(100, preis - D("0.001"))["stufe"], genau)
+            self.assertEqual(B.bewerte(100, preis + D("0.001"))["stufe"], knapp)
+
+    def test_nie_unter_20_euro_gewinn_oder_20_prozent(self):
+        for preis in range(0, 200):
+            for vk in range(60, 300):
+                b = B.bewerte(vk, preis)
+                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 20 and b["gewinn"] * 5 >= vk)
+
+    def test_zielpreis_ist_hoechster_gruener_preis(self):
+        for vk in range(30, 400):
+            z = B.bewerte(vk, 0)["zielpreis"]
+            if z:
+                self.assertIn(B.bewerte(vk, z)["stufe"], ("GRUEN", "TOP"), vk)
+            self.assertNotIn(B.bewerte(vk, z + 1)["stufe"], ("GRUEN", "TOP"), vk)
+
+    def test_gelb_schwelle_passt_zur_stufe(self):
+        for preis in range(0, 200):
+            for vk in range(60, 300):
+                self.assertEqual(vk - preis >= B.gelb_schwelle(preis), B.bewerte(vk, preis)["stufe"] != "ROT")
+
+
+class Text(unittest.TestCase):
+    def test_defekt(self):
+        for t in ("PS4 defekt", "Geht nicht an, für Bastler", "Laufwerk ist kaputt", "Konsole ist gesperrt",
+                  "PSN gebannt", "läuft nicht mehr, defekt", "Sie funktioniert leider nicht", "liest keine Discs",
+                  "schaltet sich nicht ein", "Nicht getestet. Laufwerk defekt", "blinkt blau", "Konsolensperre"):
+            self.assertTrue(B.defekt_oder_gesperrt("PS4", t), t)
+
+    def test_in_ordnung(self):
+        for t in ("Funktioniert einwandfrei", "nicht defekt", "keine Defekte", "ohne Defekt", "Nicht gesperrt",
+                  "keine Haftung für Defekte", "Die Konsole ist nicht gebannt", "nie kaputt gewesen",
+                  "Leichte Kratzer, voll funktionsfähig", "kein Versand, nur Abholung"):
+            self.assertIsNone(B.defekt_oder_gesperrt("PS4 Slim 500GB", t), t)
+
+
+class Ablauf(unittest.TestCase):
+    def setUp(self):
+        self.laut, self.leise, self.gruppe, self.ki = [], [], [], 0
+        ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.extend)
+        ersatz.start()
+        self.addCleanup(ersatz.stop)
+
+    def los(self, preis, wert=134, vb=False, **ad):
+        def analyse(ad, pl):
+            self.ki += 1
+            return {"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10, "gesamtwert": wert}
+        ad = {"ad_id": 1, "title": "PS4 Slim", "ad_url": "https://www.kleinanzeigen.de/1",
+              "price": {"amount": preis, "price_type": "NEGOTIABLE" if vb else "FIXED", "negotiable": vb}, **ad}
+        return B.verarbeite(ad, B.PREISE, analyse, self.laut.append, self.leise.append, lambda *_: None)
+
+    def test_wege(self):
+        self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
+        self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
+        self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
+
+    def test_verhandeln(self):
+        # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
+        self.assertEqual(self.los(100, vb=True), "VERHANDELN")
+        self.assertTrue(self.leise[0].startswith(
+            "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
+            "Angebot 100 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
+        self.assertIn("76 €", self.leise[1])
+        self.assertEqual(self.los(102, vb=True), "ROT")           # zu weit weg
+        self.assertEqual(self.los(100), "ROT")                    # Festpreis
+        self.assertEqual(self.los(45, wert=70, vb=True), "ROT")   # unter 30 EUR Gewinn zum Zielpreis
+        self.assertIsNone(self.los(100, vb=True, description="defekt"))
+        self.assertEqual((len(self.leise), self.laut), (2, []))
+        self.assertEqual(self.gruppe, self.leise)
+
+    def test_gelb_vb_bekommt_text(self):
+        self.assertEqual(self.los(95, vb=True), "GELB")
+        self.assertEqual(len(self.leise), 2)
+        self.assertIn("🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nEK bei 76 €: 86,79 €", self.leise[0])
+
+    def test_defekt_ohne_ki_und_ohne_meldung(self):
+        self.assertIsNone(self.los(70, description="Laufwerk defekt"))
+        self.assertIsNone(self.los(70, wert=0))
+        self.assertEqual((self.ki, self.laut, self.leise), (1, [], []))
+
+
+if __name__ == "__main__":
+    unittest.main()
