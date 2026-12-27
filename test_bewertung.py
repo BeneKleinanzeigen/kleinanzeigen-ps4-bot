@@ -69,7 +69,7 @@ class Text(unittest.TestCase):
 class Ablauf(unittest.TestCase):
     def setUp(self):
         self.laut, self.leise, self.gruppe, self.ki = [], [], [], 0
-        ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.append)
+        ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.extend)
         ersatz.start()
         self.addCleanup(ersatz.stop)
 

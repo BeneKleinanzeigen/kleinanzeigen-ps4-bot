@@ -17,6 +17,7 @@ Rechenbeispiel zeigen:  python3 bewertung.py test
 """
 import re
 import sys
+import threading
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 # ---- Einstellungen ----------------------------------------------------------
@@ -141,41 +142,46 @@ def verkaeufer_text(b, geraet="PS4"):
 
 
 # ---- Melden (gemeinsam fuer PS4 und Wii) --------------------------------------
-def in_gruppe(text):
-    """In die WhatsApp-Gruppe. Dort gibt es kein "ohne Ton". Ein Fehler darf den Bot nie aufhalten."""
-    try:
-        import wa_gruppe
-        if not wa_gruppe.senden(text, nur_leads=False):  # der Verkaeufer-Text hat keinen Link
-            print("WhatsApp-Gruppe: nicht gesendet:", text.splitlines()[0])
-    except Exception as e:
-        print("WhatsApp-Gruppe:", e)
+_GRUPPE_SPERRE = threading.Lock()  # Lead und Verkaeufer-Text bleiben zusammen
+
+
+def in_gruppe(texte):
+    """Texte nacheinander in die WhatsApp-Gruppe (dort gibt es kein "ohne Ton"). Laeuft nebenher, weil
+    wa_gruppe bei Fehlern mehrmals wartet. Kein Daemon: wii_live endet erst, wenn alles verschickt ist."""
+    def los():
+        try:
+            import wa_gruppe
+            with _GRUPPE_SPERRE:
+                for t in texte:
+                    wa_gruppe.senden(t, nur_leads=False)  # der Verkaeufer-Text hat keinen Link
+        except Exception as e:
+            print("WhatsApp-Gruppe:", e)
+    threading.Thread(target=los).start()
 
 
 def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="", gruppe=None):
     """Schickt die passende Nachricht zur Bewertung b. Gibt die Stufe zurueck (ROT = keine Meldung).
     laut:   Telegram mit Ton, schickt selbst schon in die WhatsApp-Gruppe
-    leise:  nur Telegram ohne Ton, darum geht dasselbe hier zusaetzlich an gruppe"""
-    if gruppe:
-        telegram_leise = leise
-
-        def leise(text):
-            telegram_leise(text)
-            gruppe(text)
+    leise:  nur Telegram ohne Ton, darum gehen dieselben Texte hier zusaetzlich an gruppe(texte)"""
+    stufe, leise_texte = b["stufe"], []
     if b["stufe"] in ("TOP", "GRUEN"):
         laut(nachricht(b, was, url, hinweis))
     elif b["stufe"] == "GELB":
         text = nachricht(b, was, url, hinweis)
         if vb and b["angebot"] - b["zielpreis"] >= 3:
             z = bewerte(b["vk"], b["zielpreis"])
-            leise(f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}")
-            leise(verkaeufer_text(b, geraet))  # eigene Nachricht, damit man sie am Handy leicht kopieren kann
+            # Verkaeufer-Text als eigene Nachricht, damit man ihn am Handy leicht kopieren kann
+            leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(b, geraet)]
         else:
-            leise(text)
+            leise_texte = [text]
     elif vb and lohnt_verhandeln(b):
-        leise(verhandeln_nachricht(b, was, url, genau_geprueft, hinweis))
-        leise(verkaeufer_text(b, geraet))
-        return "VERHANDELN"
-    return b["stufe"]
+        stufe = "VERHANDELN"
+        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis), verkaeufer_text(b, geraet)]
+    for t in leise_texte:
+        leise(t)
+    if gruppe and leise_texte:
+        gruppe(leise_texte)
+    return stufe
 
 
 # ---- Defekt / gesperrt im Text ----------------------------------------------

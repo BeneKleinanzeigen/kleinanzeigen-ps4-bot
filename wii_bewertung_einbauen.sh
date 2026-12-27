@@ -1,16 +1,18 @@
 #!/bin/bash
 # Stellt die Wii-Live-Meldungen auf Marge in Prozent um (wie PS4).
-# Ersetzt wii_live.py und bewertung.py (Sicherung: *.vor_wii_bewertung) und startet den PS4-Bot neu.
+# Ersetzt wii_live.py, bewertung.py und wa_gruppe.py (Sicherung: *.vor_wii_bewertung), stellt die
+# WhatsApp-Weiterleitung in altleads.py sicher und startet den PS4-Bot neu.
 # Aufruf:         bash wii_bewertung_einbauen.sh <Adresse des Commits auf raw.githubusercontent.com>
 # Rueckgaengig:   bash wii_bewertung_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
-DATEIEN="bewertung.py wii_live.py"
+DATEIEN="wa_gruppe.py bewertung.py wii_live.py"
+WA=${WA_ADRESSE:-https://raw.githubusercontent.com/BeneKleinanzeigen/kleinanzeigen-ps4-bot/4137b62edbe2579e04a3d3a31323c3f67510cad0/whatsapp_gruppe}
 
 if [ "$1" = "zurueck" ]; then
   for f in $DATEIEN; do
     [ -f "$f.vor_wii_bewertung" ] || { echo "ABBRUCH: keine Sicherung von $f"; exit 1; }
   done
-  for f in wii_live.py bewertung.py; do mv "$f.vor_wii_bewertung" "$f"; done
+  for f in wii_live.py bewertung.py wa_gruppe.py; do mv "$f.vor_wii_bewertung" "$f"; done
   systemctl restart ps4bot-webhook
   echo "OK: alter Stand ist wieder da. PS4-Bot: $(systemctl is-active ps4bot-webhook)"
   exit 0
@@ -23,7 +25,8 @@ grep -q "# PATCH bewertung" webhook_server.py || abbruch "die PS4-Bewertung ist 
 
 NEU=$(mktemp -d)
 trap 'rm -rf "$NEU"' EXIT
-for f in $DATEIEN; do curl -sSfL -o "$NEU/$f" "$1/$f" || abbruch "$f konnte nicht geladen werden"; done
+laden() { curl -sSfL -o "$NEU/$2" "$1/$2" || abbruch "$2 konnte nicht geladen werden"; }
+laden "$1" bewertung.py; laden "$1" wii_live.py; laden "$WA" wa_gruppe.py; laden "$WA" patch_wa_altleads.py
 # Passen die neuen Dateien zu den uebrigen auf dem Server? (keine KI, keine Nachrichten)
 PYTHONDONTWRITEBYTECODE=1 python3 - "$NEU" "$PWD" <<'PY' || abbruch "die Dateien passen nicht zusammen"
 import inspect
@@ -43,6 +46,7 @@ for f in $DATEIEN; do
   [ -f "$f.vor_wii_bewertung" ] || cp -p "$f" "$f.vor_wii_bewertung"
 done
 for f in $DATEIEN; do cp "$NEU/$f" "$f.neu" && mv "$f.neu" "$f"; done
+python3 "$NEU/patch_wa_altleads.py" "$PWD/altleads.py"
 systemctl restart ps4bot-webhook
 sleep 1
 echo "PS4-Bot: $(systemctl is-active ps4bot-webhook)"
