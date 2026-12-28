@@ -130,7 +130,7 @@ def pruefe_inserat(a, env, jetzt):
     if b["stufe"] == "ROT":                        # zu teuer: auf Preissenkung warten (ohne KI)
         B.vormerken(a["id"], a["url"], a["titel"], "Wii", b, not a.get("direkt"))
     # Verhandeln nur mit genauer Foto-Pruefung: die Vorpruefung allein ist bei der Wii zu ungenau
-    return b["stufe"] != "ROT" or (a["vb"] and a["genau"] and B.lohnt_verhandeln(b)), text_, a
+    return b["stufe"] != "ROT" or (a["genau"] and B.lohnt_verhandeln(b, a["vb"])), text_, a
 
 
 def ist_vb(a, html):

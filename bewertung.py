@@ -4,12 +4,13 @@ Bewertung der PS4- und Wii-Inserate nach PROZENTUALER MARGE (Bene, 23.12.2026).
 Ersetzt die alte Regel "mindestens 30 EUR Marge".
 
   EK = Angebotspreis x 1,05 + 6,99      Gewinn = VK - EK      Marge = Gewinn / VK
-  Gemeldet wird nur ab 20 EUR Gewinn, und dann sofort:
+  Gemeldet wird nur ab 15 EUR Gewinn, und dann sofort (28.12.: etwas lockerer, dafuer mehr verhandeln):
   TOP   ab 45 %  -> mit Ton
   GRUEN ab 35 %  -> mit Ton
-  GELB  ab 20 %  -> ohne Ton
+  GELB  ab 15 %  -> ohne Ton
   Alle Meldungen gehen auch in die WhatsApp-Gruppe.
-  Verhandeln: VB-Inserat verfehlt die Grenzen knapp, lohnt sich aber zum Zielpreis -> ohne Ton,
+  Verhandeln: Inserat verfehlt die Grenzen, lohnt sich aber zum Zielpreis (VB bis 30 % Nachlass,
+  Festpreis bis 20 %) -> ohne Ton,
   mit fertigem Text fuer den Verkaeufer. Der Bot schreibt nie selbst an Verkaeufer.
   Alles andere (ROT), defekt, gesperrt, keine PS4 -> keine Meldung, nur Protokoll
 
@@ -31,11 +32,13 @@ PREISE = {
 }
 GEBUEHR = Decimal("1.05")
 VERSAND = Decimal("6.99")
-MIN_GEWINN = Decimal("20")
-MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.20")
+MIN_GEWINN = Decimal("15")
+ZIEL_GEWINN = Decimal("20")                # so viel Gewinn sollen Zielpreis, GRUEN und TOP mindestens bringen
+MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.15")
 MARGE_WARNUNG = Decimal("0.60")
-VERHANDELN_MAX_NACHLASS = Decimal("0.25")  # Zielpreis hoechstens 25 % unter dem Angebot
-VERHANDELN_MIN_GEWINN = Decimal("30")      # Gewinn, wenn der Zielpreis klappt
+VERHANDELN_MAX_NACHLASS = Decimal("0.30")  # VB: Zielpreis hoechstens 30 % unter dem Angebot
+FESTPREIS_MAX_NACHLASS = Decimal("0.20")   # ohne VB
+VERHANDELN_MIN_GEWINN = Decimal("25")      # Gewinn, wenn der Zielpreis klappt
 
 SYMBOL = {"TOP": "🔥", "GRUEN": "🟢", "GELB": "🟡", "ROT": "🔴"}
 NAME = {"PS4": "PS4 Fat", "PS4 Slim": "PS4 Slim", "PS4 Pro": "PS4 Pro"}
@@ -50,15 +53,15 @@ def bewerte(vk, angebot):
     marge = gewinn / vk
     if gewinn < MIN_GEWINN:
         stufe = "ROT"
-    elif marge >= MARGE_TOP:
+    elif marge >= MARGE_TOP and gewinn >= ZIEL_GEWINN:
         stufe = "TOP"
-    elif marge >= MARGE_GRUEN:
+    elif marge >= MARGE_GRUEN and gewinn >= ZIEL_GEWINN:
         stufe = "GRUEN"
     elif marge >= MARGE_GELB:
         stufe = "GELB"
     else:
         stufe = "ROT"
-    ziel = min(vk * (1 - MARGE_GRUEN) - VERSAND, vk - MIN_GEWINN - VERSAND) / GEBUEHR
+    ziel = min(vk * (1 - MARGE_GRUEN) - VERSAND, vk - ZIEL_GEWINN - VERSAND) / GEBUEHR
     return {"stufe": stufe, "vk": vk, "angebot": angebot, "ek": ek, "gewinn": gewinn, "marge": marge,
             "zielpreis": max(0, int(ziel.to_integral_value(ROUND_FLOOR))),
             "warnung": marge >= MARGE_WARNUNG}
@@ -112,9 +115,13 @@ def ist_vb(ad):
     return preis.get("negotiable") is True or str(preis.get("price_type")).upper() == "NEGOTIABLE"
 
 
-def lohnt_verhandeln(b):
+def nachlass_ok(b, vb):
+    return b["zielpreis"] >= b["angebot"] * (1 - (VERHANDELN_MAX_NACHLASS if vb else FESTPREIS_MAX_NACHLASS))
+
+
+def lohnt_verhandeln(b, vb):
     """Fuer Inserate, die zum Angebotspreis kein Lead sind."""
-    return (b["zielpreis"] >= b["angebot"] * (1 - VERHANDELN_MAX_NACHLASS)
+    return (nachlass_ok(b, vb)
             and bewerte(b["vk"], b["zielpreis"])["gewinn"] >= VERHANDELN_MIN_GEWINN)
 
 
@@ -126,12 +133,12 @@ def ek_zeile(z):
     return f"EK bei {euro(z['angebot'])}: {euro(z['ek'])} (inkl. 5 % + 6,99 € Versand)"
 
 
-def verhandeln_nachricht(b, was, url, genau_geprueft=False, hinweis=""):
+def verhandeln_nachricht(b, was, url, genau_geprueft=False, hinweis="", vb=True):
     z = bewerte(b["vk"], b["zielpreis"])
     zeilen = [
         biete_zeile(z),
         was,
-        f"Angebot {euro(b['angebot'])} VB | {ek_zeile(z)} | VK {euro(b['vk'])}"]
+        f"Angebot {euro(b['angebot'])} {'VB' if vb else 'Festpreis'} | {ek_zeile(z)} | VK {euro(b['vk'])}"]
     if not genau_geprueft:
         zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
     if hinweis:
@@ -182,15 +189,15 @@ def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="
             leise_texte = [kauf_text(b, geraet)]
     elif b["stufe"] == "GELB":
         text = nachricht(b, was, url, hinweis)
-        if vb and b["angebot"] - b["zielpreis"] >= 3:
+        if nachlass_ok(b, vb) and b["angebot"] - b["zielpreis"] >= 3:
             z = bewerte(b["vk"], b["zielpreis"])
             # Verkaeufer-Text als eigene Nachricht, damit man ihn am Handy leicht kopieren kann
             leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(b, geraet, ohne_direkt)]
         else:
             leise_texte = [text] + ([kauf_text(b, geraet)] if ohne_direkt else [])
-    elif vb and lohnt_verhandeln(b):
+    elif lohnt_verhandeln(b, vb):
         stufe = "VERHANDELN"
-        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis),
+        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis, vb),
                        verkaeufer_text(b, geraet, ohne_direkt)]
     for t in leise_texte:
         leise(t)

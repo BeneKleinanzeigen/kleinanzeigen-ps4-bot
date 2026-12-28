@@ -29,17 +29,19 @@ class Rechnen(unittest.TestCase):
         self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", ""))
 
     def test_grenzen(self):
-        # VK 100: EK 55 / 65 / 80 sind genau 45 / 35 / 20 % Marge
-        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (80, "GELB", "ROT")):
+        # VK 100: EK 55 / 65 / 85 sind genau 45 / 35 / 15 % Marge
+        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (85, "GELB", "ROT")):
             preis = (D(ek) - B.VERSAND) / B.GEBUEHR
             self.assertEqual(B.bewerte(100, preis - D("0.001"))["stufe"], genau)
             self.assertEqual(B.bewerte(100, preis + D("0.001"))["stufe"], knapp)
 
-    def test_nie_unter_20_euro_gewinn_oder_20_prozent(self):
+    def test_nie_unter_15_euro_gewinn_oder_15_prozent(self):
         for preis in range(0, 200):
             for vk in range(60, 300):
                 b = B.bewerte(vk, preis)
-                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 20 and b["gewinn"] * 5 >= vk)
+                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 15 and b["gewinn"] * 100 >= vk * 15)
+                if b["stufe"] in ("TOP", "GRUEN"):
+                    self.assertGreaterEqual(b["gewinn"], 20)
 
     def test_zielpreis_ist_hoechster_gruener_preis(self):
         for vk in range(30, 400):
@@ -88,19 +90,19 @@ class Ablauf(unittest.TestCase):
 
     def test_wege(self):
         self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
-        self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
+        self.assertEqual((len(self.laut), len(self.leise)), (2, 2))  # GELB: Lead und Verkaeufer-Text
         self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
 
     def test_verhandeln(self):
-        # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
-        self.assertEqual(self.los(100, vb=True), "VERHANDELN")
+        # VK 134 -> Zielpreis 76, GELB bis 101,82, 30 % Nachlass erreicht bei 108,57
+        self.assertEqual(self.los(105, vb=True), "VERHANDELN")
         self.assertTrue(self.leise[0].startswith(
             "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
-            "Angebot 100 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
+            "Angebot 105 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
         self.assertIn("76 €", self.leise[1])
-        self.assertEqual(self.los(102, vb=True), "ROT")           # zu weit weg
-        self.assertEqual(self.los(100), "ROT")                    # Festpreis
-        self.assertEqual(self.los(45, wert=70, vb=True), "ROT")   # unter 30 EUR Gewinn zum Zielpreis
+        self.assertEqual(self.los(109, vb=True), "ROT")           # zu weit weg
+        self.assertEqual(self.los(105), "ROT")                    # Festpreis
+        self.assertEqual(self.los(51, wert=68, vb=True), "ROT")   # unter 25 EUR Gewinn zum Zielpreis
         self.assertIsNone(self.los(100, vb=True, description="defekt"))
         self.assertEqual((len(self.leise), self.laut), (2, []))
         self.assertEqual(self.gruppe, self.leise)
@@ -109,6 +111,10 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(self.los(95, vb=True), "GELB")
         self.assertEqual(len(self.leise), 2)
         self.assertIn("🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nEK bei 76 €: 86,79 €", self.leise[0])
+
+    def test_gelb_festpreis_bekommt_text_bei_kleinem_nachlass(self):
+        self.assertEqual([self.los(94), len(self.leise)], ["GELB", 2])
+        self.assertEqual([self.los(98), len(self.leise)], ["GELB", 3])   # 22 % Nachlass waeren zu viel
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))
