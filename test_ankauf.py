@@ -75,7 +75,7 @@ class OhneDirektkauf(Basis):
         self.assertEqual(self.los(self.seite())[::2], (False, False))
 
     def test_nachricht_mit_kauftext(self):
-        for preis, stufe, liste in ((70, "GRUEN", self.laut), (95, "GELB", self.leise)):
+        for preis, stufe, liste in ((70, "GRUEN", self.laut), (97, "GELB", self.leise)):
             ad = {"ad_id": 1, "title": "PS4", "ad_url": "u", "price": {"amount": preis}, "_ohne_direkt": True,
                   "_hinweis": K.HINWEIS_OHNE}
             a = {"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10, "gesamtwert": 134}
