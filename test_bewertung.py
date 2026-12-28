@@ -74,6 +74,9 @@ class Ablauf(unittest.TestCase):
         ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.extend)
         ersatz.start()
         self.addCleanup(ersatz.stop)
+        ohne_datei = mock.patch.object(B, "vormerken")
+        ohne_datei.start()
+        self.addCleanup(ohne_datei.stop)
 
     def los(self, preis, wert=134, vb=False, **ad):
         def analyse(ad, pl):

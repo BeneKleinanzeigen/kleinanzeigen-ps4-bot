@@ -139,9 +139,16 @@ def verhandeln_nachricht(b, was, url, genau_geprueft=False, hinweis=""):
     return "\n".join(zeilen + [url])
 
 
-def verkaeufer_text(b, geraet="PS4"):
+def verkaeufer_text(b, geraet="PS4", ohne_direkt=False):
+    zahlung = "Ich zahle direkt über „Sicher bezahlen“." if ohne_direkt else "Ich könnte direkt bezahlen."
     return (f"Hallo, ich interessiere mich für deine {geraet}. Würdest du sie mir für {b['zielpreis']} € "
-            "plus Versand verkaufen? Ich könnte direkt bezahlen. Viele Grüße")
+            f"plus Versand verkaufen? {zahlung} Viele Grüße")
+
+
+def kauf_text(b, geraet="PS4"):
+    """Zum Angebotspreis, fuer Inserate ohne Direkt kaufen (sonst drueckt man dort einfach den Knopf)."""
+    return (f"Hallo, ich nehme deine {geraet} gerne für {euro(b['angebot'])} plus Versand. Können wir das über "
+            "„Sicher bezahlen“ machen? Dann bezahle ich sofort. Viele Grüße")
 
 
 # ---- Melden (gemeinsam fuer PS4 und Wii) --------------------------------------
@@ -154,6 +161,7 @@ def in_gruppe(texte):
     def los():
         try:
             import wa_gruppe
+            time.sleep(2)  # ein lauter Lead geht eigene Wege, sein Verkaeufer-Text soll danach kommen
             with _GRUPPE_SPERRE:
                 for t in texte:
                     wa_gruppe.senden(t, nur_leads=False)  # der Verkaeufer-Text hat keinen Link
@@ -162,24 +170,28 @@ def in_gruppe(texte):
     threading.Thread(target=los).start()
 
 
-def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="", gruppe=None):
+def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="", gruppe=None,
+           ohne_direkt=False):
     """Schickt die passende Nachricht zur Bewertung b. Gibt die Stufe zurueck (ROT = keine Meldung).
     laut:   Telegram mit Ton, schickt selbst schon in die WhatsApp-Gruppe
     leise:  nur Telegram ohne Ton, darum gehen dieselben Texte hier zusaetzlich an gruppe(texte)"""
     stufe, leise_texte = b["stufe"], []
     if b["stufe"] in ("TOP", "GRUEN"):
         laut(nachricht(b, was, url, hinweis))
+        if ohne_direkt:
+            leise_texte = [kauf_text(b, geraet)]
     elif b["stufe"] == "GELB":
         text = nachricht(b, was, url, hinweis)
         if vb and b["angebot"] - b["zielpreis"] >= 3:
             z = bewerte(b["vk"], b["zielpreis"])
             # Verkaeufer-Text als eigene Nachricht, damit man ihn am Handy leicht kopieren kann
-            leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(b, geraet)]
+            leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(b, geraet, ohne_direkt)]
         else:
-            leise_texte = [text]
+            leise_texte = [text] + ([kauf_text(b, geraet)] if ohne_direkt else [])
     elif vb and lohnt_verhandeln(b):
         stufe = "VERHANDELN"
-        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis), verkaeufer_text(b, geraet)]
+        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis),
+                       verkaeufer_text(b, geraet, ohne_direkt)]
     for t in leise_texte:
         leise(t)
     if gruppe and leise_texte:
@@ -201,6 +213,15 @@ def lead_merken(stufe, geraet, url, b):
             f.write(json.dumps(zeile) + "\n")
     except Exception:
         pass
+
+
+def vormerken(*args):
+    """Zu teures Inserat dem Preis-Beobachter (ankauf.py) geben. Wirft nie einen Fehler."""
+    try:
+        import ankauf
+        ankauf.merken(*args)
+    except Exception as e:
+        print("Preis-Beobachter:", e)
 
 
 # ---- Defekt / gesperrt im Text ----------------------------------------------
@@ -252,7 +273,10 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
         f"Gewinn {b['gewinn']:.2f} EUR, Marge {b['marge'] * 100:.1f} % -> {b['stufe']} | {a.get('begruendung')}")
     genau = "+ claude-" in str(a.get("begruendung"))  # foto_check nennt dann beide Modelle
     stufe = melden(b, inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), url,
-                   ist_vb(ad), genau, laut, leise, gruppe=in_gruppe)
+                   ist_vb(ad), genau, laut, leise, hinweis=ad.get("_hinweis") or "", gruppe=in_gruppe,
+                   ohne_direkt=bool(ad.get("_ohne_direkt")))
+    if stufe in ("ROT", "VERHANDELN"):  # zu teuer: auf Preissenkung warten (ohne KI)
+        vormerken(nr, url, titel, "PS4", b, bool(ad.get("_ohne_direkt")))
     if stufe == "VERHANDELN":
         log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
     return stufe

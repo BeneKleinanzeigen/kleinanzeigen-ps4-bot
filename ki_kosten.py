@@ -148,6 +148,7 @@ def kurz(modell):
     return modell or "?"
 
 
+ZIEL_EUR = 1000   # Bene, 28.12.2026: Januar bis Februar jeden Tag
 LEAD_SYMBOL = [("TOP", "🔥"), ("GRUEN", "🟢"), ("GELB", "🟡"), ("VERHANDELN", "🤝")]
 
 
@@ -161,6 +162,8 @@ def lead_zeilen(ab, kosten_usd):
     if not leads:
         return ["Gemeldete Leads: keine"]
     aus = [f"Gemeldete Leads: {len(leads)}"]
+    summe = sum(z.get("angebot") or 0 for z in leads)
+    aus.append(f"Zusammen {summe:.0f} € Angebotspreis (Ziel: {ZIEL_EUR} € Einkauf am Tag)")
     for geraet in ("PS4", "Wii"):
         eigene = [z for z in leads if z.get("geraet") == geraet]
         if eigene:

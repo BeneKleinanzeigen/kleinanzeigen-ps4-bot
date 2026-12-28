@@ -12,6 +12,11 @@ HTML = '<h2 id="viewad-price">{preis}</h2><p id="viewad-description-text">{text}
 
 
 class WiiLive(unittest.TestCase):
+    def setUp(self):
+        ersatz = mock.patch.object(L.B, "vormerken")
+        ersatz.start()
+        self.addCleanup(ersatz.stop)
+
     def los(self, preis, wert=100.0, vb=False, text="Alles funktioniert", modell="haiku + opus", direkt=True):
         self.laut, self.leise, self.schwelle = [], [], None
         a = {"id": "1", "titel": "Nintendo Wii Set", "url": "https://www.kleinanzeigen.de/1", "preis": preis,
