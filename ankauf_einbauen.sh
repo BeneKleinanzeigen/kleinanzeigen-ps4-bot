@@ -1,9 +1,9 @@
 #!/bin/bash
-# Baut ein: PS4 ohne "Direkt kaufen", Preis-Beobachter, sichere Merk-Datei, Einkaufssumme im 22-Uhr-Bericht.
+# Baut ein: PS4 ohne "Direkt kaufen", Preis-Beobachter, sichere Merk-Datei, PS4-Spiele 4 EUR, Einkaufssumme im 22-Uhr-Bericht.
 # Aufruf:         bash ankauf_einbauen.sh <Adresse des Commits auf raw.githubusercontent.com>
 # Rueckgaengig:   bash ankauf_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
-ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py"
+ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py pricelist.json"
 cron_ohne() { crontab -l 2>/dev/null | grep -v "ankauf.py beobachten"; }
 
 if [ "$1" = "zurueck" ]; then
@@ -26,6 +26,14 @@ for f in ankauf.py bewertung.py wii_live.py ki_kosten.py patch_ankauf.py; do
 done
 cp webhook_server.py "$NEU/webhook_server.py"
 python3 "$NEU/patch_ankauf.py" "$NEU/webhook_server.py" || abbruch "der Live-Bot sieht anders aus als erwartet"
+python3 - pricelist.json "$NEU/pricelist.json" <<'PY' || abbruch "die Preisliste konnte nicht gelesen werden"
+import json
+import sys
+preise = json.load(open(sys.argv[1], encoding="utf-8"))
+preise["game_flat_price"] = 4   # Bene, 28.12.2026
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    f.write(json.dumps(preise, ensure_ascii=False, indent=2) + "\n")
+PY
 # Passen die neuen Dateien zu den uebrigen auf dem Server? (keine KI, keine Nachrichten)
 PYTHONDONTWRITEBYTECODE=1 python3 - "$NEU" "$PWD" <<'PY' || abbruch "die Dateien passen nicht zusammen"
 import sys
@@ -55,6 +63,6 @@ if [ "$STATUS" != "active" ]; then
   bash "$0" zurueck
   exit 1
 fi
-echo "OK: Alles eingebaut."
+echo "OK: Alles eingebaut. PS4-Spiele zaehlen jetzt $(python3 -c 'import json; print(json.load(open("pricelist.json"))["game_flat_price"])') EUR."
 echo
 python3 ankauf.py zahlen

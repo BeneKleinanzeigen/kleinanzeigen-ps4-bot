@@ -27,7 +27,7 @@ from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 PREISE = {
     "console": {"PS4": 60, "PS4 Slim": 70, "PS4 Pro": 90},
     "controller": {"schwarz": 17, "farbig": 25},
-    "game_flat_price": 3,
+    "game_flat_price": 4,
 }
 GEBUEHR = Decimal("1.05")
 VERSAND = Decimal("6.99")
