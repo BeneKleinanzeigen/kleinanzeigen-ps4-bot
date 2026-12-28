@@ -283,7 +283,8 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
                    ist_vb(ad), genau, laut, leise, hinweis=ad.get("_hinweis") or "", gruppe=in_gruppe,
                    ohne_direkt=bool(ad.get("_ohne_direkt")))
     if stufe in ("ROT", "VERHANDELN"):  # zu teuer: auf Preissenkung warten (ohne KI)
-        vormerken(nr, url, titel, "PS4", b, bool(ad.get("_ohne_direkt")))
+        vormerken(nr, url, titel, "PS4", b, bool(ad.get("_ohne_direkt")),
+                  inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), genau, stufe == "VERHANDELN")
     if stufe == "VERHANDELN":
         log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
     return stufe

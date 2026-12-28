@@ -87,6 +87,10 @@ class OhneDirektkauf(Basis):
 
 
 class Beobachter(Basis):
+    def setUp(self):
+        super().setUp()
+        self.mittags()
+
     def eintrag(self, geraet="PS4", preis=130, vk=134, tage_her=1.5):
         self.assertTrue(K.merken("123", "https://www.kleinanzeigen.de/123", "PS4 Slim", geraet, B.bewerte(vk, preis)))
         with K._liste() as d:
@@ -126,7 +130,7 @@ class Beobachter(Basis):
         self.eintrag()
         d = self.lauf(self.seite("120 €"))
         self.assertEqual((d["123"]["stufe"], self.ki, self.laut + self.leise), (1, 0, []))
-        self.assertEqual(self.lauf(self.seite("70 €"))["123"]["stufe"], 1)   # erst an Tag 2 wieder
+        self.assertEqual(self.lauf(self.seite("70 €"))["123"]["stufe"], 1)   # erst an Tag 3 wieder
         self.assertEqual(self.ki, 0)
 
     def test_gesenkt_wird_gemeldet(self):
@@ -134,6 +138,50 @@ class Beobachter(Basis):
         self.assertEqual(self.lauf(self.seite("70 €")), {})
         self.assertIn("📉 Preis gesenkt: 130 € → 70 €", self.laut[0])
         self.assertTrue(self.laut[0].startswith("🟢 40 %"))
+
+    def mittags(self, stunde=12):
+        """Uhr anhalten: K.beobachten soll nicht von der echten Uhrzeit abhaengen."""
+        t = datetime(2026, 12, 28, stunde, tzinfo=K.ZoneInfo("Europe/Berlin")).timestamp()
+        self.setze(K.time, "time", lambda: t)
+
+    def test_nach_drei_tagen_verhandeln_ohne_ki(self):
+        self.eintrag(preis=120, tage_her=2.9)
+        self.lauf(self.seite("120 €"))
+        self.assertEqual(self.leise, [])
+        self.eintrag(preis=120, tage_her=3.1)
+        d = self.lauf(self.seite("120 € VB"))
+        self.assertEqual((self.ki, len(self.leise), self.laut, d["123"]["verhandelt"]), (0, 2, [], True))
+        self.assertTrue(self.leise[0].startswith(
+            "⏳ Seit 3 Tagen online, jetzt verhandeln\n🤝 BIETE 84 € |"), self.leise[0])
+        self.assertIn("Angebot 120 € VB | EK bei 84 €: 95,19 €", self.leise[0])
+        self.assertIn("für 84 € plus Versand", self.leise[1])
+        self.assertEqual(self.gruppe, self.leise)
+        self.eintrag(preis=120, tage_her=5.1)          # nur einmal vorschlagen
+        self.lauf(self.seite("120 €"))
+        self.assertEqual(len(self.leise), 2)
+
+    def test_verhandeln_nicht_nachts_nicht_reserviert_nicht_verkauft(self):
+        self.mittags(23)
+        self.eintrag(preis=120, tage_her=3.1)
+        self.assertEqual(self.lauf(self.seite("120 €"))["123"]["stufe"], 0)
+        self.mittags()
+        marke = '<span class="pvap-reserved-title badge{}">Reserviert</span>'
+        d = self.lauf(self.seite("120 €") + marke.format(""))
+        self.assertEqual((self.leise, d["123"]["verhandelt"]), ([], False))
+        self.eintrag(preis=120, tage_her=5.1)
+        self.assertEqual(self.lauf(None), {})
+        self.assertEqual(self.leise, [])
+        self.eintrag(preis=120, tage_her=5.1)
+        self.lauf(self.seite("120 €") + marke.format(" is-hidden"))
+        self.assertEqual(len(self.leise), 2)
+
+    def test_gebot_ist_immer_20_bis_30_prozent_tiefer_und_ein_lead(self):
+        for vk in range(60, 300):
+            for preis in range(40, 300):
+                z = K.gebot({"vk": vk}, preis)
+                if z:
+                    self.assertTrue(preis * 0.7 <= z["angebot"] <= preis * 0.8, (vk, preis))
+                    self.assertGreaterEqual(z["gewinn"], 15)
 
     def test_wii_gesenkt(self):
         self.eintrag("Wii")

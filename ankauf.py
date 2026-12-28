@@ -6,6 +6,7 @@ Mehr Ankauf ohne mehr KI-Kosten (Bene, 28.12.2026: 1000 EUR Ware am Tag, Januar 
    das Verkaeuferkonto mind. 6 Monate alt ist und kein Betrugs-Text drinsteht (kostenlose Vorpruefung).
 2) Preis-Beobachter: Inserate, die nur zu teuer waren, werden gemerkt und in den naechsten 4 Wochen
    8x nachgeschaut (ohne KI). Erst wenn der Preis weit genug gesunken ist, laeuft die normale Pruefung.
+   Nach 3 Tagen noch online: Vorschlag zum Verhandeln, 20 bis 30 % unter dem Preis (gespeicherte Auswertung).
 3) Merk-Datei des Live-Bots (state.json) sicher speichern, damit sie nicht wieder kaputtgeht.
 
    python3 ankauf.py beobachten   faellige Inserate nachschauen (cron, alle 10 Minuten)
@@ -13,6 +14,7 @@ Mehr Ankauf ohne mehr KI-Kosten (Bene, 28.12.2026: 1000 EUR Ware am Tag, Januar 
 """
 import fcntl
 import json
+import math
 import os
 import re
 import sys
@@ -22,6 +24,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import bewertung as B
 
@@ -33,8 +36,11 @@ PAUSE_SEK = 2 * 3600
 KONTO_TAGE = 180            # ohne "Direkt kaufen" (gleiche Grenze wie bei der Wii)
 MIN_PREIS = 20
 MAX_SENKUNG = 0.40          # nur merken, wenn hoechstens 40 % Nachlass bis zum Lead fehlen
-TAGE = (1, 2, 4, 7, 10, 14, 21, 28)   # so viele Tage nach dem ersten Sehen wird nachgeschaut
+TAGE = (1, 3, 5, 7, 10, 14, 21, 28)   # so viele Tage nach dem ersten Sehen wird nachgeschaut
 MAX_PRO_LAUF = 8
+VERHANDELN_TAG = 3          # so lange online: dann einmal 20 bis 30 % weniger bieten
+NACHLASS_MIN, NACHLASS_MAX = 0.20, 0.30
+VERHANDELN_STUNDEN = range(8, 22)     # deutsche Zeit, nachts keine Vorschlaege
 MAX_GEMERKT = 4000
 # "Sicher bezahlen" geht auch ohne "Direkt kaufen": https://themen.kleinanzeigen.de/sicher-bezahlen/
 HINWEIS_OHNE = "ℹ️ Ohne Direkt kaufen: im Chat „Angebot machen“ (Sicher bezahlen)"
@@ -173,7 +179,7 @@ def grenzpreis(vk):
     return (ek - float(B.VERSAND)) / float(B.GEBUEHR)
 
 
-def merken(nr, url, titel, geraet, b, ohne_direkt=False):
+def merken(nr, url, titel, geraet, b, ohne_direkt=False, was="", genau=False, gemeldet=False):
     """Zu teures Inserat vormerken. Wirft nie einen Fehler."""
     try:
         preis, grenze = float(b["angebot"]), grenzpreis(b["vk"])
@@ -183,7 +189,9 @@ def merken(nr, url, titel, geraet, b, ohne_direkt=False):
             alt = d.get(str(nr), {})
             d[str(nr)] = {"url": url, "titel": titel, "geraet": geraet, "preis": preis, "grenze": round(grenze, 2),
                           "seit": alt.get("seit", time.time()), "stufe": alt.get("stufe", 0),
-                          "ohne_direkt": bool(ohne_direkt)}
+                          "ohne_direkt": bool(ohne_direkt), "vk": float(b["vk"]), "was": was or alt.get("was", ""),
+                          "genau": bool(genau), "gemeldet": bool(gemeldet or alt.get("gemeldet")),
+                          "verhandelt": alt.get("verhandelt", False)}
             for k in sorted(d, key=lambda k: d[k]["seit"])[:max(0, len(d) - MAX_GEMERKT)]:
                 del d[k]
         return True
@@ -192,9 +200,53 @@ def merken(nr, url, titel, geraet, b, ohne_direkt=False):
         return False
 
 
+def gebot(e, preis):
+    """Bewertung zum Gebot 20 bis 30 % unter dem Preis, None wenn auch das kein Lead waere."""
+    if not e.get("vk"):
+        return None
+    tief, hoch = math.ceil(preis * (1 - NACHLASS_MAX)), math.floor(preis * (1 - NACHLASS_MIN))
+    z = B.bewerte(e["vk"], max(tief, min(hoch, B.bewerte(e["vk"], preis)["zielpreis"])))
+    return None if z["stufe"] == "ROT" else z
+
+
+def will_verhandeln(e, jetzt):
+    return not e.get("verhandelt") and jetzt - e["seit"] >= VERHANDELN_TAG * 86400 and bool(gebot(e, e["preis"]))
+
+
+def reserviert(html):
+    """Kleinanzeigen versteckt die Marken "Reserviert"/"Geloescht" mit is-hidden, solange sie nicht gelten."""
+    return any("is-hidden" not in k for k in re.findall(r'class="([^"]*pvap-reserved-title[^"]*)"', html))
+
+
+def verhandeln(nr, e, preis, vb, env, L):
+    """Vorschlag nach 3 Tagen, ohne KI: die Auswertung vom ersten Tag ist gespeichert."""
+    z = gebot(e, preis)
+    if not z:
+        return None
+    tage = int((time.time() - e["seit"]) / 86400)
+    zeilen = [f"⏳ Seit {tage} Tagen online, jetzt verhandeln", B.biete_zeile(z), e.get("was") or e["titel"],
+              f"Angebot {_euro(preis)} {'VB' if vb else 'Festpreis'} | {B.ek_zeile(z)} | VK {B.euro(z['vk'])}"]
+    if e.get("gemeldet"):
+        zeilen.append("ℹ️ Kam am ersten Tag schon als Lead, evtl. schon angeschrieben")
+    if not e.get("genau"):
+        zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
+    if e["ohne_direkt"]:
+        zeilen.append(HINWEIS_OHNE if e["geraet"] == "PS4" else "ℹ️ ohne Sicher bezahlen")
+    geraet = "Wii U" if e.get("was", "").startswith("Wii U") else e["geraet"]
+    texte = ["\n".join(zeilen + [e["url"]]),
+             B.verkaeufer_text({"zielpreis": int(z["angebot"])}, geraet, e["ohne_direkt"])]
+    for t in texte:
+        L.leise_senden(env, t)
+    B.in_gruppe(texte)
+    B.lead_merken("VERHANDELN", e["geraet"], e["url"], z)
+    return int(z["angebot"])
+
+
 def faellig(daten, jetzt):
     """Nummern, die jetzt nachgeschaut werden, die am laengsten ueberfaelligen zuerst."""
-    offen = [(e["seit"] + TAGE[e["stufe"]] * 86400, nr) for nr, e in daten.items() if e["stufe"] < len(TAGE)]
+    nacht = datetime.fromtimestamp(jetzt, ZoneInfo("Europe/Berlin")).hour not in VERHANDELN_STUNDEN
+    offen = [(e["seit"] + TAGE[e["stufe"]] * 86400, nr) for nr, e in daten.items()
+             if e["stufe"] < len(TAGE) and not (nacht and will_verhandeln(e, jetzt))]
     return [nr for t, nr in sorted(offen) if t <= jetzt][:MAX_PRO_LAUF]
 
 
@@ -264,6 +316,12 @@ def beobachten():
                 ergebnis, weg = "weg oder ohne Preis", True
             elif preis > e["grenze"]:
                 ergebnis, weg = f"{_euro(preis)}, noch zu teuer (Lead bis {_euro(int(e['grenze']))})", False
+                if will_verhandeln(e, jetzt) and not reserviert(html):
+                    with _liste() as d:   # vor dem Senden merken: nie zweimal vorschlagen
+                        if nr in d:
+                            d[nr]["verhandelt"] = True
+                    ziel = verhandeln(nr, e, preis, vb, env, L)
+                    ergebnis += f", Vorschlag {ziel} € verschickt" if ziel else ""
             else:
                 stufe = pruefe_gesenkt(nr, e, html, preis, vb, env, A, L)
                 ergebnis = f"Preis {_euro(e['preis'])} -> {_euro(preis)}: {stufe or 'kein Lead'}"
