@@ -257,18 +257,14 @@ class Morgenliste(Basis):
         self.assertEqual(set(K.load_json(K.GEMERKT, {})), {"7", "4", "6"})
         K.neue_leads()
         self.assertEqual(len(self.laut), 1)
-        # Dieselbe Liste nochmal, aber nur das, was vor dem Einbau der neuen Preise im Protokoll stand
-        self.setze(K, "NOCHMAL_FERTIG", self.ordner + "/n")
+        # Die schon angesehene Liste kommt nie wieder, auch wenn sie erneut vorgemerkt war
+        self.setze(K, "GESEHEN_FERTIG", self.ordner + "/n")
         os.utime(self.ordner + "/f", (self.uhr, self.uhr))
-        with open(self.ordner + "/log.txt", "a") as f:
-            f.write(z.format("28.12.", 8, 100, 125, "ROT"))
-        K.neue_leads_nochmal()
-        self.assertEqual(K.load_json(K.NEUE_LEADS, []), ["2"])
-        with mock.patch.object(altleads, "hole_detail", return_value=self.seite("100 €") + echt):
-            K.neue_leads()
-        self.assertIn("🆕 1 PS4", self.laut[1])
-        K.neue_leads_nochmal()
-        self.assertEqual(K.load_json(K.NEUE_LEADS, []), [])
+        self.eintrag("2", vk=135)
+        K._schreibe(K.NEUE_LEADS, ["2"])
+        K.liste_gesehen()
+        self.assertEqual(K.load_json(K.NEUE_LEADS, None), [])
+        self.assertEqual(set(K.load_json(K.GEMERKT, {})), {"7", "4", "6"})
 
     def test_lange_liste_wird_geteilt(self):
         p = K.pakete(["x" * 1000] * 10)

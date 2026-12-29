@@ -71,7 +71,8 @@ fi
 echo "OK: Alles eingebaut. $(python3 -c 'import json; p = json.load(open("pricelist.json")); print("Preise:", *(f"{k} {v}," for k, v in p["console"].items()), "Controller", *p["controller"].values(), "Spiel", p["game_flat_price"])')"
 python3 ankauf.py nachholen_aus_log
 python3 ankauf.py junge_konten_aus_log
-python3 ankauf.py neue_leads_nochmal   # vor neue_preise: betrifft nur Server, auf denen die alte Liste schon rausging
+pkill -f "ankauf.py neue_leads" && echo "Der erneute Versand der Liste von heute Mittag ist gestoppt."
+python3 ankauf.py liste_gesehen   # vor neue_preise: betrifft nur Server, auf denen diese Liste schon rausging
 python3 ankauf.py neue_preise
 nohup python3 ankauf.py neue_leads >> ankauf.log 2>&1 &
 echo

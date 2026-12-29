@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NACHHOLEN = os.path.join(HERE, "nachholen.json")
 WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
 NEUE_PREISE_FERTIG = os.path.join(HERE, "neue_preise_fertig")
-NOCHMAL_FERTIG = os.path.join(HERE, "neue_leads_nochmal_fertig")
+GESEHEN_FERTIG = os.path.join(HERE, "liste_gesehen_fertig")
 NEUE_LEADS = os.path.join(HERE, "neue_leads.json")
 AUS_LOG_FERTIG = os.path.join(HERE, "aus_log_fertig")
 JUNGE_KONTEN_FERTIG = os.path.join(HERE, "junge_konten_fertig")
@@ -435,22 +435,22 @@ def neue_preise(tage=5, plus=10):
           "noch online sind, und schicke sie in etwa 10 bis 20 Minuten als Liste.")
 
 
-def neue_leads_nochmal(tage=5, plus=10):
-    """Einmalig beim Einbau: Die Liste vom 29.12. enthielt geloeschte Inserate. Dieselben PS4 nochmal vormerken,
-    neue_leads() prueft sie dann richtig und schickt nur die freien."""
-    if os.path.exists(NOCHMAL_FERTIG) or not os.path.exists(NEUE_PREISE_FERTIG):
+def liste_gesehen(tage=5, plus=10):
+    """Einmalig beim Einbau: Die PS4 aus der Liste vom 29.12. mittags hat Bene schon alle angesehen, sie sollen in
+    keiner Morgenliste mehr auftauchen."""
+    if os.path.exists(GESEHEN_FERTIG) or not os.path.exists(NEUE_PREISE_FERTIG):
         return
-    import altleads as A
     funde, gemeldet = _ps4_mit_neuen_preisen(tage, plus, berlin(os.path.getmtime(NEUE_PREISE_FERTIG)))
-    leads = [nr for nr, f in funde.items() if f[0]["stufe"] != "ROT" and nr not in gemeldet]
+    gesehen = {nr for nr, f in funde.items() if f[0]["stufe"] != "ROT" and nr not in gemeldet}
     with _liste() as d:
-        for nr in leads:
-            d[nr] = _eintrag_aus_log(nr, funde[nr], d.get(nr, {}), gemeldet, A)
-    _schreibe(NEUE_LEADS, leads)
-    with open(NOCHMAL_FERTIG, "w") as f:
-        f.write(str(len(leads)))
-    print(f"Die Liste von heute Mittag: {len(leads)} PS4 werden nochmal richtig geprueft. "
-          "Nur die noch freien kommen in etwa 10 bis 20 Minuten.")
+        for nr in gesehen:
+            d.pop(nr, None)
+        rest = len(d)
+    _schreibe(NEUE_LEADS, [])
+    with open(GESEHEN_FERTIG, "w") as f:
+        f.write(str(len(gesehen)))
+    print(f"Die {len(gesehen)} PS4 aus der Liste von heute Mittag kommen nicht noch einmal. "
+          f"{rest} andere Inserate warten auf die Morgenliste.")
 
 
 def neue_leads():
@@ -705,8 +705,8 @@ if __name__ == "__main__":
         neue_preise()
     elif sys.argv[1:] == ["neue_leads"]:
         neue_leads()
-    elif sys.argv[1:] == ["neue_leads_nochmal"]:
-        neue_leads_nochmal()
+    elif sys.argv[1:] == ["liste_gesehen"]:
+        liste_gesehen()
     elif sys.argv[1:] == ["probe"]:
         morgenliste(probe=True)
     elif sys.argv[1:] == ["zahlen"]:
