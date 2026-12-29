@@ -56,7 +56,7 @@ NACHLASS_MIN, NACHLASS_MAX = 0.20, 0.30
 VORLAGE = ("Hallo, ich interessiere mich für deine Konsole. Würdest du sie mir für ___ € plus Versand verkaufen? "
            "Ich könnte direkt bezahlen. Viele Grüße")
 MAX_GEMERKT = 4000
-VORLAGE_OHNE = "Text für die PS4 ohne „Direkt kaufen“:\n"
+VORLAGE_OHNE = "⚠️ = PS4 ohne „Direkt kaufen“: nicht überweisen, erst nach „Sicher bezahlen“ fragen:"
 # "Sicher bezahlen" geht auch ohne "Direkt kaufen": https://themen.kleinanzeigen.de/sicher-bezahlen/
 HINWEIS_NACHGEHOLT = "🔄 Nachgeholt: kein neues Inserat, aber eben geprüft und noch frei"
 HINWEIS_OHNE = "⚠️ OHNE „Direkt kaufen“: erst nach „Sicher bezahlen“ fragen, nicht überweisen"
@@ -268,11 +268,42 @@ def eintrag_text(i, e, preis, vb):
             B.verkaeufer_text(z, geraet, e["ohne_direkt"] and geraet == "PS4"))
 
 
+def kurz_text(i, e, preis, vb, link=False):
+    """Zwei Zeilen je Inserat, damit viele in eine Nachricht passen. link=True: der Titel ist der Link (Telegram)."""
+    z = gebot(e["vk"], preis)
+    was = html_.escape(e["was"] or e["titel"]) if link else e["was"] or e["titel"]
+    zusatz = (" ⚠️" if e["geraet"] == "PS4" else " (ohne Sicher bezahlen)") if e["ohne_direkt"] else ""
+    zusatz += " (kam schon als Lead)" if e["gemeldet"] else ""
+    return (f"{i}. " + (f'<a href="{html_.escape(e["url"])}">{was}</a>' if link else was) + zusatz
+            + f"\n{'📉 ' if preis < e['preis'] else ''}{_euro(preis)}{' VB' if vb else ''}, 🤝 biete {z['angebot']} € "
+              f"= {B.ganz(z['gewinn'])} € Gewinn" + ("" if link else "\n" + e["url"]))
+
+
+def sichtbar(t):
+    """Laenge, wie Telegram sie zaehlt (Grenze 4096): ohne Formatierung und Link-Adressen, Emojis doppelt."""
+    return len(html_.unescape(re.sub(r"<[^>]+>", "", t)).encode("utf-16-le")) // 2
+
+
+def telegram_liste(kopf, zeilen, daten, vorlagen):
+    """Moeglichst alles in EINER Nachricht: mit fertigem Text je Inserat, wenn das passt, sonst kurz mit einer
+    Vorlage am Ende. Erst wenn auch das nicht reicht (etwa ab 40 Inseraten), werden es mehrere."""
+    lang = [html_.escape(kopf)]
+    for i, (nr, preis, vb) in enumerate(zeilen, 1):
+        block, text_ = eintrag_text(i, daten[nr], preis, vb)
+        lang.append(f"{html_.escape(block)}\n<code>{html_.escape(text_)}</code>")
+    lang = pakete(lang, 4000)
+    if len(lang) == 1:
+        return lang
+    return pakete([html_.escape(kopf)] + [kurz_text(i, daten[nr], preis, vb, link=True)
+                                          for i, (nr, preis, vb) in enumerate(zeilen, 1)]
+                  + [f"{html_.escape(t)}\n<code>{html_.escape(v)}</code>" for t, v in vorlagen], 4000)
+
+
 def pakete(bloecke, laenge=3500):
     """Bloecke zu moeglichst wenigen Nachrichten zusammenfassen, ohne einen Block zu zerschneiden."""
     out = []
     for b in bloecke:
-        if out and len(out[-1]) + len(b) + 2 <= laenge:
+        if out and sichtbar(out[-1]) + sichtbar(b) + 2 <= laenge:
             out[-1] += "\n\n" + b
         else:
             out.append(b)
@@ -363,23 +394,22 @@ def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
         kopf += f"\n{len(weg)} sind inzwischen verkauft, reserviert oder gelöscht"
     if offen:
         kopf += f"\n⚠️ {len(offen)} konnte ich nicht prüfen, {offen_text}"
-    tele, gruppe = [html_.escape(kopf)], [kopf]
-    for i, (nr, preis, vb) in enumerate(zeilen, 1):
-        block, text_ = eintrag_text(i, daten[nr], preis, vb)
-        tele.append(f"{html_.escape(block)}\n<code>{html_.escape(text_)}</code>")
-        gruppe.append(block)
+    vorlagen = [("✍️ Text zum Kopieren, Preis einsetzen:", VORLAGE)] if zeilen else []
+    if any(daten[nr]["ohne_direkt"] and daten[nr]["geraet"] == "PS4" for nr, _, _ in zeilen):
+        vorlagen.append((VORLAGE_OHNE, B.sicher_text("___")))
+    tele = telegram_liste(kopf, zeilen, daten, vorlagen)
+    gruppe = "\n\n".join([kopf] + [kurz_text(i, daten[nr], preis, vb) for i, (nr, preis, vb) in enumerate(zeilen, 1)])
     if probe:
-        print("\n\n".join(pakete(tele)))
+        print("\n\n".join(tele))
         return
     env = A.lade_env()
-    for t in pakete(tele):
+    for t in tele:
         telegram_html(env, t)
     with _liste() as d:   # erst nach dem Senden loeschen: bei einem Fehler kommt alles morgen
         for nr in set(nummern) - set(offen):
             d.pop(nr, None)
-    B.in_gruppe(pakete(gruppe) + ([VORLAGE] if zeilen else [])
-                 + ([VORLAGE_OHNE + B.sicher_text("___")] if any(
-                     daten[nr]["ohne_direkt"] and daten[nr]["geraet"] == "PS4" for nr, _, _ in zeilen) else []))
+    # WhatsApp erlaubt 65.000 Zeichen, also immer eine Liste. Die Texte einzeln, dort laesst sich nur Ganzes kopieren.
+    B.in_gruppe([gruppe] + [VORLAGE] * bool(zeilen) + [f"{t}\n{v}" for t, v in vorlagen[1:]])
 
 
 # Neue Preise vom 29.12.: Fat und Slim zaehlen je 10 EUR mehr (Vermietung), Pro 22. Welche Konsole es war, steht

@@ -266,6 +266,19 @@ class Morgenliste(Basis):
         self.assertEqual(K.load_json(K.NEUE_LEADS, None), [])
         self.assertEqual(set(K.load_json(K.GEMERKT, {})), {"7", "4", "6"})
 
+    def test_viele_in_einer_nachricht(self):
+        nummern = [str(5000 + i) for i in range(32)]
+        for nr in nummern:
+            self.eintrag(nr, was="PS4 Slim, 2 Controller, 10 Spiele & Kabel", vk=134, ohne_direkt=nr == "5003")
+        self.lauf(*[self.seite("100 € VB") + " ".join(nummern)] * 32)
+        self.assertEqual(len(self.laut), 1)
+        self.assertLessEqual(K.sichtbar(self.laut[0]), 4096)
+        self.assertEqual(self.laut[0].count("<a href="), 32)
+        self.assertIn("für ___ € plus Versand", self.laut[0])
+        self.assertIn("Ich zahle dir ___ €", self.laut[0])
+        self.assertEqual(len(self.gruppe), 3)               # eine Liste, zwei Texte zum Kopieren
+        self.assertEqual(self.gruppe[0].count("https://"), 32)
+
     def test_lange_liste_wird_geteilt(self):
         p = K.pakete(["x" * 1000] * 10)
         self.assertEqual((len(p), max(map(len, p)) <= 3500), (4, True))
