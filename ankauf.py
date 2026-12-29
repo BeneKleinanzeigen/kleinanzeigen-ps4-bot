@@ -35,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NACHHOLEN = os.path.join(HERE, "nachholen.json")
 WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
 NEUE_PREISE_FERTIG = os.path.join(HERE, "neue_preise_fertig")
+NOCHMAL_FERTIG = os.path.join(HERE, "neue_leads_nochmal_fertig")
 NEUE_LEADS = os.path.join(HERE, "neue_leads.json")
 AUS_LOG_FERTIG = os.path.join(HERE, "aus_log_fertig")
 JUNGE_KONTEN_FERTIG = os.path.join(HERE, "junge_konten_fertig")
@@ -227,9 +228,16 @@ def gebot(vk, preis):
     return B.bewerte(vk, max(tief, min(hoch, B.bewerte(vk, preis)["zielpreis"])))
 
 
-def reserviert(html):
-    """Kleinanzeigen versteckt die Marken "Reserviert"/"Geloescht" mit is-hidden, solange sie nicht gelten."""
-    return any("is-hidden" not in k for k in re.findall(r'class="([^"]*pvap-reserved-title[^"]*)"', html))
+def aktiv(html):
+    """True: sicher noch frei. False: geloescht, reserviert oder pausiert. None: die Seite verraet es nicht.
+    Die Texte "Geloescht"/"Reserviert" blendet erst der Browser ein, im Quelltext stehen nur diese Schalter
+    (am 29.12. an 35 echten Seiten nachgesehen: 18 geloescht, 7 reserviert, 10 frei)."""
+    stand = [set(re.findall(rf"\b{k}[\"']?\s*:\s*(true|false)", html))
+             for k in ("showDeletedVeil", "showPausedVeil", "adExpired")]
+    if any("true" in x for x in stand) or any(
+            "is-hidden" not in k for k in re.findall(r'class="([^"]*pvap-reserved-title[^"]*)"', html)):
+        return False
+    return True if stand[0] and stand[1] else None
 
 
 def lies_preis(html, A):
@@ -295,23 +303,26 @@ def seite_laden(A, nr, e):
 
 def pruefe_online(daten, nummern, A):
     """-> (online: [(nr, preis, vb)], weg: [nr], offen: [nr]). Laedt nur die Seiten, keine KI."""
-    online, weg = [], []
+    online, weg, unklar = [], [], []
     for i, nr in enumerate(nummern):
         try:
             html = seite_laden(A, nr, daten[nr])
         except A.Geblockt as f:
             pause_setzen(f)
             print(f"Kleinanzeigen hat abgelehnt (Code {f}), {len(nummern) - i} Inserate bleiben fuer morgen")
-            return online, weg, nummern[i:]
+            return online, weg, unklar + list(nummern[i:])
         time.sleep(3)
         preis, vb = lies_preis(html, A) if html and nr in html else (None, False)
-        if preis and not reserviert(html):
+        frei = aktiv(html) if preis else False
+        if frei:
             online.append((nr, preis, vb))
+        elif frei is None:
+            unklar.append(nr)
         else:
             weg.append(nr)
     if len(weg) >= 5 and not online:   # dass alle weg sind, ist unwahrscheinlich: eher ein Ladefehler
-        return [], [], nummern
-    return online, weg, []
+        return [], [], list(nummern)
+    return online, weg, unklar
 
 
 def morgenliste(probe=False):
@@ -319,7 +330,14 @@ def morgenliste(probe=False):
     import altleads as A
     heute = berlin().date()
     daten = load_json(GEMERKT, {})
-    nummern = dran(daten, heute)[:MAX_LISTE]
+    nummern = dran(daten, heute)
+    # Was sich mehrere Tage nicht pruefen liess, faellt weg, sonst verstopft es die Liste.
+    alt = [nr for nr in nummern if daten[nr]["seit"] < time.time() - (LISTE_TAGE + 4) * 86400]
+    if alt and not probe:
+        with _liste() as d:
+            for nr in alt:
+                d.pop(nr, None)
+    nummern = [nr for nr in nummern if nr not in alt][:MAX_LISTE]
     if not nummern:
         print(f"{berlin():%d.%m. %H:%M} Morgenliste: nichts zu pruefen")
         return
@@ -329,6 +347,12 @@ def morgenliste(probe=False):
 
 def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
     online, weg, offen = pruefe_online(daten, nummern, A)
+    if uhr and not probe:   # die zweite Runde soll genau zur vollen Stunde fertig sein
+        ziel = berlin().replace(hour=uhr, minute=0, second=0, microsecond=0) - timedelta(seconds=4 * len(online))
+        time.sleep(max(0, (ziel - berlin()).total_seconds()))
+    # Direkt vor dem Verschicken nochmal: in der Zwischenzeit kann etwas verkauft worden sein.
+    online, weg2, offen2 = pruefe_online(daten, [nr for nr, _, _ in online], A)
+    weg, offen = weg + weg2, offen + offen2
     print(f"{berlin():%d.%m. %H:%M} Liste: {len(online)} online, {len(weg)} weg, {len(offen)} nicht geprueft")
     zeilen = [(nr, preis, vb) for nr, preis, vb in online
               if B.bewerte(daten[nr]["vk"], preis)["gewinn"] >= LISTE_MIN_GEWINN]   # Preis kann gestiegen sein
@@ -346,8 +370,6 @@ def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
     if probe:
         print("\n\n".join(pakete(tele)))
         return
-    if uhr:
-        time.sleep(max(0, (berlin().replace(hour=uhr, minute=0, second=0, microsecond=0) - berlin()).total_seconds()))
     env = A.lade_env()
     for t in pakete(tele):
         telegram_html(env, t)
@@ -361,12 +383,9 @@ def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
 
 # Neue Preise vom 29.12.: Fat und Slim zaehlen je 10 EUR mehr (Vermietung), Pro 22. Welche Konsole es war, steht
 # nicht im Protokoll, darum ueberall vorsichtig + 10. Spiele (4 statt 3 EUR) sind nicht eingerechnet.
-def neue_preise(tage=5, plus=10):
-    """Einmalig beim Einbau: PS4 der letzten Tage neu durchrechnen, ohne KI. Alles ab 0 EUR kommt in die Morgenliste."""
-    if os.path.exists(NEUE_PREISE_FERTIG):
-        return
-    import altleads as A
-    jetzt, funde, gemeldet = berlin(), {}, set()
+def _ps4_mit_neuen_preisen(tage, plus, bis):
+    """Vor dem Zeitpunkt `bis` aussortierte PS4 -> ({nr: (Bewertung, Zeit, was)}, {schon gemeldete nr})"""
+    funde, gemeldet = {}, set()
     for zeile in _ende(os.path.join(HERE, "log.txt")):
         m = re.search(r"Anzeige (\d+): Angebot ([\d.]+) EUR, VK ([\d.]+) EUR,.*-> ROT\b[ |]*([^\[]*)", zeile)
         if not m:
@@ -375,25 +394,38 @@ def neue_preise(tage=5, plus=10):
                 gemeldet.add(m[1])
             continue
         try:
-            t = datetime.strptime(f"{jetzt.year} {zeile[:15]}", "%Y %d.%m. %H:%M:%S").replace(tzinfo=jetzt.tzinfo)
+            t = datetime.strptime(f"{bis.year} {zeile[:15]}", "%Y %d.%m. %H:%M:%S").replace(tzinfo=bis.tzinfo)
         except ValueError:
             continue
-        if t > jetzt + timedelta(days=1):
+        if t > bis + timedelta(days=30):   # Jahreswechsel
             t = t.replace(year=t.year - 1)
         b = B.bewerte(float(m[3]) + plus, float(m[2]))
-        if jetzt - t <= timedelta(days=tage) and b["angebot"] > 0 and b["gewinn"] >= LISTE_MIN_GEWINN:
+        if timedelta(0) <= bis - t <= timedelta(days=tage) and b["angebot"] > 0 and b["gewinn"] >= LISTE_MIN_GEWINN:
             funde[m[1]] = (b, t.timestamp(), m[4].strip()[:90])
+    return funde, gemeldet
+
+
+def _eintrag_aus_log(nr, fund, alt, gemeldet, A):
+    b, t, was = fund
+    return {"url": alt.get("url") or f"{A.BASE}/s-anzeige/{nr}", "titel": alt.get("titel") or "PS4",
+            "geraet": "PS4", "preis": float(b["angebot"]), "vk": float(b["vk"]), "was": alt.get("was") or was,
+            "seit": t, "ohne_direkt": False, "genau": False, "gemeldet": nr in gemeldet}
+
+
+def neue_preise(tage=5, plus=10):
+    """Einmalig beim Einbau: PS4 der letzten Tage neu durchrechnen, ohne KI. Alles ab 0 EUR kommt in die Morgenliste."""
+    if os.path.exists(NEUE_PREISE_FERTIG):
+        return
+    import altleads as A
+    funde, gemeldet = _ps4_mit_neuen_preisen(tage, plus, berlin())
     leads = []
     with _liste() as d:
         for nr, e in d.items():
             if e["geraet"] == "PS4" and nr not in funde:   # seit dem Einbau heute gespeichert, noch alte Preise
                 e["vk"] += plus
-        for nr, (b, t, was) in funde.items():
-            alt = d.get(nr, {})
-            d[nr] = {"url": alt.get("url") or f"{A.BASE}/s-anzeige/{nr}", "titel": alt.get("titel") or "PS4",
-                     "geraet": "PS4", "preis": float(b["angebot"]), "vk": float(b["vk"]), "was": alt.get("was") or was,
-                     "seit": t, "ohne_direkt": False, "genau": False, "gemeldet": nr in gemeldet}
-            if b["stufe"] != "ROT" and nr not in gemeldet:
+        for nr, fund in funde.items():
+            d[nr] = _eintrag_aus_log(nr, fund, d.get(nr, {}), gemeldet, A)
+            if fund[0]["stufe"] != "ROT" and nr not in gemeldet:
                 leads.append(nr)
     _schreibe(NEUE_LEADS, leads)
     with open(NEUE_PREISE_FERTIG, "w") as f:
@@ -401,6 +433,24 @@ def neue_preise(tage=5, plus=10):
     print(f"Neue Preise: {len(funde)} PS4 der letzten {tage} Tage liegen jetzt bei 0 EUR Gewinn oder besser und kommen "
           f"4 Tage nach dem Einstellen in die Morgenliste.\n{len(leads)} davon waeren jetzt ein Lead. Ich pruefe, ob sie "
           "noch online sind, und schicke sie in etwa 10 bis 20 Minuten als Liste.")
+
+
+def neue_leads_nochmal(tage=5, plus=10):
+    """Einmalig beim Einbau: Die Liste vom 29.12. enthielt geloeschte Inserate. Dieselben PS4 nochmal vormerken,
+    neue_leads() prueft sie dann richtig und schickt nur die freien."""
+    if os.path.exists(NOCHMAL_FERTIG) or not os.path.exists(NEUE_PREISE_FERTIG):
+        return
+    import altleads as A
+    funde, gemeldet = _ps4_mit_neuen_preisen(tage, plus, berlin(os.path.getmtime(NEUE_PREISE_FERTIG)))
+    leads = [nr for nr, f in funde.items() if f[0]["stufe"] != "ROT" and nr not in gemeldet]
+    with _liste() as d:
+        for nr in leads:
+            d[nr] = _eintrag_aus_log(nr, funde[nr], d.get(nr, {}), gemeldet, A)
+    _schreibe(NEUE_LEADS, leads)
+    with open(NOCHMAL_FERTIG, "w") as f:
+        f.write(str(len(leads)))
+    print(f"Die Liste von heute Mittag: {len(leads)} PS4 werden nochmal richtig geprueft. "
+          "Nur die noch freien kommen in etwa 10 bis 20 Minuten.")
 
 
 def neue_leads():
@@ -411,7 +461,7 @@ def neue_leads():
     if not nummern:
         return
     _schreibe(NEUE_LEADS, [])
-    liste_schicken(daten, nummern, A, "🆕 {} PS4 der letzten Tage sind mit den neuen Preisen ein Lead",
+    liste_schicken(daten, nummern, A, "🆕 {} PS4 der letzten Tage sind mit den neuen Preisen ein Lead, gerade geprüft und noch frei",
                    "die kommen in der Morgenliste")
 
 
@@ -483,7 +533,7 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
     html = seite_laden(A, nr, e)
     time.sleep(2)
     preis, vb = lies_preis(html, A) if html and nr in html else (None, False)
-    if not preis or reserviert(html):
+    if not preis or not aktiv(html):
         return "nicht mehr online"
 
     def laut(t):
@@ -655,6 +705,8 @@ if __name__ == "__main__":
         neue_preise()
     elif sys.argv[1:] == ["neue_leads"]:
         neue_leads()
+    elif sys.argv[1:] == ["neue_leads_nochmal"]:
+        neue_leads_nochmal()
     elif sys.argv[1:] == ["probe"]:
         morgenliste(probe=True)
     elif sys.argv[1:] == ["zahlen"]:

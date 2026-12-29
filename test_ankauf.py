@@ -30,6 +30,10 @@ def process_ad(ad, pricelist):
 '''
 
 
+# So steht es auf den echten Seiten (seiten_test.py, 29.12.)
+SCHALTER = ' showPublicTransportationWarningOverlay: false, showPausedVeil: {1}, showDeletedVeil: {0}, libertyPageType: "VIP"'
+
+
 class Basis(unittest.TestCase):
     def setUp(self):
         o = tempfile.TemporaryDirectory()
@@ -47,7 +51,7 @@ class Basis(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def seite(self, preis="80 €", seit="01.01.2020", text="Alles ok"):
-        return SEITE.format(preis=preis, seit=seit, text=text)
+        return SEITE.format(preis=preis, seit=seit, text=text) + SCHALTER.format("false", "false")
 
 
 class OhneDirektkauf(Basis):
@@ -106,8 +110,18 @@ class Morgenliste(Basis):
                 d[nr]["seit"] = self.uhr - tage_her * 86400
         return ok
 
-    def lauf(self, *seiten):
-        with mock.patch.object(altleads, "hole_detail", side_effect=list(seiten)):
+    def lauf(self, *seiten, spaeter=None):
+        """Jede Adresse bekommt die naechste Seite; beim zweiten Abruf dieselbe nochmal (oder `spaeter`)."""
+        rest, bekannt = list(seiten), {}
+
+        def hole(url):
+            if url in bekannt:
+                return bekannt[url] if spaeter is None else spaeter
+            x = bekannt[url] = rest.pop(0)
+            if isinstance(x, Exception):
+                raise x
+            return x
+        with mock.patch.object(altleads, "hole_detail", hole):
             K.morgenliste()
         return K.load_json(K.GEMERKT, {})
 
@@ -152,6 +166,38 @@ class Morgenliste(Basis):
         self.assertIn("1 Inserate", self.laut[0])
         self.assertIn("2 sind inzwischen", self.laut[0])
         self.assertIn("/1234", self.laut[0])
+
+    def test_schalter_im_quelltext(self):
+        for geloescht, pausiert, soll in (("false", "false", True), ("true", "false", False), ("false", "true", False)):
+            self.assertIs(K.aktiv(SCHALTER.format(geloescht, pausiert)), soll)
+        self.assertIs(K.aktiv(SCHALTER.format("false", "false") + ", adExpired:true"), False)
+        self.assertIsNone(K.aktiv("showDeletedVeil: false"))
+        self.assertIsNone(K.aktiv("<html>"))
+
+    def test_geloescht_und_reserviert_fallen_raus(self):
+        for nr in ("1231", "1232", "1233"):
+            self.eintrag(nr)
+        frei = self.seite("100 €").replace("123 ", "1231 1232 1233 ")
+        self.assertEqual(self.lauf(frei.replace("showDeletedVeil: false", "showDeletedVeil: true"),
+                                   frei.replace("showPausedVeil: false", "showPausedVeil: true"), frei), {})
+        self.assertIn("1 Inserate", self.laut[0])
+        self.assertIn("/1233", self.laut[0])
+        self.assertNotIn("/1231", self.laut[0])
+
+    def test_kurz_vor_dem_versand_verkauft(self):
+        self.eintrag()
+        s = self.seite("100 €")
+        self.lauf(s, spaeter=s.replace("showDeletedVeil: false", "showDeletedVeil: true"))
+        self.assertIn("0 Inserate", self.laut[0])
+        self.assertNotIn("/123", self.laut[0])
+
+    def test_unklar_gilt_nicht_als_frei(self):
+        self.eintrag()
+        self.assertIn("123", self.lauf(self.seite("100 €").replace("Veil", "Neu")))
+        self.assertNotIn("/123", self.laut[0])
+        self.assertIn("1 konnte ich nicht prüfen", self.laut[0])
+        self.uhr += 5 * 86400
+        self.assertEqual(self.lauf(), {})         # nach einigen Tagen aufgeben
 
     def test_gesenkter_preis(self):
         self.eintrag()
@@ -204,13 +250,25 @@ class Morgenliste(Basis):
         self.assertEqual({nr: e["vk"] for nr, e in d.items()}, {"7": 122, "2": 135, "4": 113, "6": 135})
         self.assertEqual((d["2"]["was"], d["6"]["gemeldet"], K.berlin(d["2"]["seit"]).day), ("PS4 FAT", True, 24))
         echt = '<link rel="canonical" href="https://www.kleinanzeigen.de/s-anzeige/ps4/2-279-1"/>'
-        with mock.patch.object(altleads, "hole_detail", side_effect=[None, self.seite("100 €") + echt]):
+        with mock.patch.object(altleads, "hole_detail", side_effect=[None] + [self.seite("100 €") + echt] * 2):
             K.neue_leads()
         self.assertIn("🆕 1 PS4", self.laut[0])
         self.assertIn("/s-anzeige/ps4/2-279-1", self.laut[0])
         self.assertEqual(set(K.load_json(K.GEMERKT, {})), {"7", "4", "6"})
         K.neue_leads()
         self.assertEqual(len(self.laut), 1)
+        # Dieselbe Liste nochmal, aber nur das, was vor dem Einbau der neuen Preise im Protokoll stand
+        self.setze(K, "NOCHMAL_FERTIG", self.ordner + "/n")
+        os.utime(self.ordner + "/f", (self.uhr, self.uhr))
+        with open(self.ordner + "/log.txt", "a") as f:
+            f.write(z.format("28.12.", 8, 100, 125, "ROT"))
+        K.neue_leads_nochmal()
+        self.assertEqual(K.load_json(K.NEUE_LEADS, []), ["2"])
+        with mock.patch.object(altleads, "hole_detail", return_value=self.seite("100 €") + echt):
+            K.neue_leads()
+        self.assertIn("🆕 1 PS4", self.laut[1])
+        K.neue_leads_nochmal()
+        self.assertEqual(K.load_json(K.NEUE_LEADS, []), [])
 
     def test_lange_liste_wird_geteilt(self):
         p = K.pakete(["x" * 1000] * 10)
