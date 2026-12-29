@@ -58,6 +58,7 @@ VORLAGE = ("Hallo, ich interessiere mich für deine Konsole. Würdest du sie mir
 MAX_GEMERKT = 4000
 VORLAGE_OHNE = "Text für die PS4 ohne „Direkt kaufen“:\n"
 # "Sicher bezahlen" geht auch ohne "Direkt kaufen": https://themen.kleinanzeigen.de/sicher-bezahlen/
+HINWEIS_NACHGEHOLT = "🔄 Nachgeholt: kein neues Inserat, aber eben geprüft und noch frei"
 HINWEIS_OHNE = "⚠️ OHNE „Direkt kaufen“: erst nach „Sicher bezahlen“ fragen, nicht überweisen"
 
 
@@ -550,6 +551,7 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
             return "Titel passt nicht"
         lead, text, a = L.pruefe_inserat(a, env, datetime.now())
         if lead:
+            a["zusatz"] = HINWEIS_NACHGEHOLT
             L.als_gemeldet_merken(a)
             L.melde(a, laut, leise, B.in_gruppe)
         return text
@@ -562,6 +564,7 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
         if grund:
             return grund
         ohne_direkt_kennzeichnen(ad, A.text(html))
+    ad["_hinweis"] = "\n".join(filter(None, [HINWEIS_NACHGEHOLT, ad.get("_hinweis")]))
 
     def analyse(ad, pl):
         try:

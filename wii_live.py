@@ -178,7 +178,7 @@ def leise_senden(env, text_):
 
 def melde(a, laut, leise, gruppe=None):
     return B.melden(a["bew"], W.inhalt_text(a).replace(" | ", ", "), a["url"], a["vb"], a["genau"],
-                    laut, leise, geraet(a), hinweis(a), gruppe)
+                    laut, leise, geraet(a), "\n".join(filter(None, [a.get("zusatz"), hinweis(a)])), gruppe)
 
 
 def main():

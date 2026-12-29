@@ -299,6 +299,16 @@ class Nachholen(Basis):
         B.verarbeite(ad, {}, lambda *_: {"gesamtwert": 0, "begruendung": "keine PS4"}, None, None, lambda *_: None)
         self.assertNotIn("5", K.load_json(K.NACHHOLEN, {}))
 
+    def test_geloescht_kommt_nicht_und_nachgeholt_steht_dabei(self):
+        ki = mock.Mock(return_value={"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10, "gesamtwert": 154})
+        s = self.seite("70 €")
+        for html in (s.replace("showDeletedVeil: false", "showDeletedVeil: true"), s):
+            K.nachholen_merken("123", "https://x/123", "PS4 Slim", "PS4", "aus dem Protokoll")
+            n = len(self.laut)
+            self.lauf(ki, html)
+        self.assertEqual((n, len(self.laut)), (0, 1))
+        self.assertIn(K.HINWEIS_NACHGEHOLT, self.laut[0])
+
     def test_leer_warnt_einmal_und_wartet_dann_kommt_der_lead(self):
         for nr in ("123", "1234"):
             K.nachholen_merken(nr, "https://x/" + nr, "PS4 Slim", "PS4", "credit balance")
