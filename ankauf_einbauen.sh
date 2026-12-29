@@ -70,6 +70,7 @@ if [ "$STATUS" != "active" ]; then
 fi
 echo "OK: Alles eingebaut. $(python3 -c 'import json; p = json.load(open("pricelist.json")); print("Preise:", *(f"{k} {v}," for k, v in p["console"].items()), "Controller", *p["controller"].values(), "Spiel", p["game_flat_price"])')"
 python3 ankauf.py nachholen_aus_log
+python3 ankauf.py junge_konten_aus_log
 python3 ankauf.py neue_preise
 nohup python3 ankauf.py neue_leads >> ankauf.log 2>&1 &
 echo

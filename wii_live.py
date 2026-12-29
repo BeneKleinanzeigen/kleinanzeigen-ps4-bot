@@ -4,7 +4,7 @@ LIVE-Meldungen fuer neue Nintendo-Wii-Inserate (Wii, Wii mini, Wii U).
 
 Schaut bei jedem Aufruf die erste Suchseite "wii" (Konsolen, neueste zuerst) an. Jedes Inserat,
 das noch nicht gesehen wurde, wird mit denselben Regeln wie die Wii-Alt-Suche geprueft
-(Konto >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
+(Konto >= 5 Tage mit "Sicher bezahlen", sonst >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
 Benes Preisliste als VK) und nach Marge in Prozent bewertet, genau wie die PS4 (bewertung.py):
 TOP/GRUEN sofort mit Ton, GELB und Verhandlungs-Leads ohne Ton, alle auch in die WhatsApp-Gruppe.
 
@@ -28,6 +28,7 @@ import wii_altleads as W
 
 GESEHEN = os.path.join(A.HERE, "wii_live_gesehen.json")
 SUCHBEGRIFFE = ["wii"]
+W.KONTO_TAGE_SICHER = 5     # Bene, 29.12.: mit "Sicher bezahlen" reicht ein 5 Tage altes Konto (vorher 30)
 MAX_NEU_PRO_LAUF = 15      # Sicherheitsgrenze, falls die Suche ploetzlich viele "neue" liefert
 
 

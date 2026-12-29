@@ -36,6 +36,7 @@ WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
 NEUE_PREISE_FERTIG = os.path.join(HERE, "neue_preise_fertig")
 NEUE_LEADS = os.path.join(HERE, "neue_leads.json")
 AUS_LOG_FERTIG = os.path.join(HERE, "aus_log_fertig")
+JUNGE_KONTEN_FERTIG = os.path.join(HERE, "junge_konten_fertig")
 NACHHOLEN_STUNDEN = 48
 GEMERKT = os.path.join(HERE, "morgenliste.json")
 PAUSE_DATEI = os.path.join(HERE, "ankauf_pause")   # nach einer Ablehnung durch Kleinanzeigen
@@ -537,6 +538,26 @@ def nachholen_aus_log(tage=5):
     print(f"Aus den letzten {tage} Tagen werden jetzt nachgeholt: {c['PS4']} PS4, {c['Wii']} Wii (dauert bis zu einer Stunde).")
 
 
+def junge_konten_aus_log(tage=5):
+    """Einmalig beim Einbau: Wii mit "Sicher bezahlen", die am Kontoalter scheiterten und jetzt alt genug sind."""
+    if os.path.exists(JUNGE_KONTEN_FERTIG):
+        return
+    import altleads as A
+    import wii_live as L
+    heute, n = datetime.now(), 0
+    daten = {f"{heute - timedelta(days=i):%d.%m.}" for i in range(tage)}
+    for zeile in _ende(os.path.join(HERE, "wii_live.log")):
+        m = re.match(r"\d\d\.\d\d\. \d\d:\d\d \S+ EUR (.*) \(Nr\. (\d+)\) -> Konto neu "
+                     r"\(seit (\d\d\.\d\d\.\d{4}), mit Sicher bezahlen", zeile)
+        if m and zeile[:6] in daten and not L.W.konto_zu_neu(datetime.strptime(m[3], "%d.%m.%Y"), True, heute):
+            nachholen_merken(m[2], f"{A.BASE}/s-anzeige/{m[2]}", m[1], "Wii", "aus dem Protokoll", True)
+            n += 1
+    with open(JUNGE_KONTEN_FERTIG, "w") as f:
+        f.write(str(n))
+    print(f"Wii: Konten mit Sicher bezahlen gelten jetzt ab {L.W.KONTO_TAGE_SICHER} Tagen. "
+          f"{n} Inserate der letzten {tage} Tage werden darum nachgeprueft.")
+
+
 # ---- 4) Zahlen ---------------------------------------------------------------------
 def _ende(pfad, mb=30):
     try:
@@ -616,6 +637,8 @@ if __name__ == "__main__":
         nachholen()
     elif sys.argv[1:] == ["nachholen_aus_log"]:
         nachholen_aus_log()
+    elif sys.argv[1:] == ["junge_konten_aus_log"]:
+        junge_konten_aus_log()
     elif sys.argv[1:] == ["neue_preise"]:
         neue_preise()
     elif sys.argv[1:] == ["neue_leads"]:

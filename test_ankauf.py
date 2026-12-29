@@ -280,6 +280,17 @@ class Nachholen(Basis):
         self.assertEqual({k: (e["geraet"], e["titel"]) for k, e in d.items()},
                          {"11": ("PS4", ""), "21": ("Wii", "Verkaufe Wii (Konsole)"), "23": ("Wii", "Wii")})
 
+    def test_junge_konten(self):
+        self.setze(K, "HERE", self.ordner)
+        self.setze(K, "JUNGE_KONTEN_FERTIG", self.ordner + "/f")
+        jetzt = datetime.now()
+        with open(self.ordner + "/wii_live.log", "w") as f:
+            for nr, alter, wie in ((31, 20, "mit"), (32, 2, "mit"), (33, 20, "ohne")):
+                f.write(f"{jetzt:%d.%m.} 10:00 50 EUR Wii (Nr. {nr}) -> Konto neu (seit "
+                        f"{jetzt - timedelta(days=alter):%d.%m.%Y}, {wie} Sicher bezahlen)\n")
+        K.junge_konten_aus_log()
+        self.assertEqual(list(K.load_json(K.NACHHOLEN, {})), ["31"])
+
     def test_nicht_mehr_online_oder_zu_alt(self):
         ki = mock.Mock()
         K.nachholen_merken("123", "u", "PS4", "PS4", "x")

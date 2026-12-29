@@ -1,7 +1,7 @@
 """Tests fuer die Wii-Bewertung. Braucht altleads.py, foto_check.py und wii_altleads.py:
   python3 -m unittest test_wii_live"""
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest import mock
 
 import wii_live as L
@@ -53,6 +53,15 @@ class WiiLive(unittest.TestCase):
         self.assertEqual(self.los(68, vb=True), "GELB")
         self.assertEqual(len(self.leise), 2)
         self.assertIn("deine Wii", self.leise[1])
+
+    def test_kontoalter(self):
+        def seit(tage):
+            return f"Alles gut</p> Aktiv seit {datetime.now() - timedelta(days=tage):%d.%m.%Y} <p>"
+        self.assertEqual(self.los(45, text=seit(5)), "TOP")
+        self.assertIsNone(self.los(45, text=seit(4)))
+        self.assertIn("Konto neu", self.text)
+        self.assertIsNone(self.los(45, text=seit(170), direkt=False))
+        self.assertEqual(self.los(45, text=seit(185), direkt=False), "TOP")
 
     def test_titel(self):
         for ok, titel in ((True, "Verkaufe Nintendo Wii"), (True, "old school wii zu verkaufen"),
