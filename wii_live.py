@@ -117,6 +117,7 @@ def pruefe_inserat(a, env, jetzt):
     # Opus prueft nur, wenn nach der Vorpruefung mindestens GELB moeglich ist
     e, info = W.pruefe(W.bild_urls(html), a["preis"], B.gelb_schwelle(a["preis"]), env["ANTHROPIC_API_KEY"])
     if not e:
+        B.nachholen(a["id"], a["url"], a["titel"], "Wii", info, bool(a.get("direkt")))
         return False, "Foto-Pruefung fehlgeschlagen: " + info, a
     a.update(foto=True, variante=e["variante"], wert=e["wert"],
              fspiele=e.get("spiele", []), sonstige=e.get("sonstige", 0), teile=e.get("teile", []),

@@ -4,7 +4,7 @@
 # Rueckgaengig:   bash ankauf_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
 ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py pricelist.json"
-cron_ohne() { crontab -l 2>/dev/null | grep -vE "ankauf.py (beobachten|morgenliste)"; }
+cron_ohne() { crontab -l 2>/dev/null | grep -vE "ankauf.py (beobachten|morgenliste|nachholen)"; }
 
 if [ "$1" = "zurueck" ]; then
   for f in $ALTE; do [ -f "$f.vor_ankauf" ] || { echo "ABBRUCH: keine Sicherung von $f"; exit 1; }; done
@@ -54,6 +54,7 @@ for f in $ALTE; do [ -f "$f.vor_ankauf" ] || cp -p "$f" "$f.vor_ankauf"; done
 for f in ankauf.py $ALTE; do cp "$NEU/$f" "$f.neu" && mv "$f.neu" "$f"; done
 ( cron_ohne
   echo "30 * * * * cd $PWD && flock -n /tmp/ankauf.lock python3 ankauf.py morgenliste >> ankauf.log 2>&1"
+  echo "*/10 * * * * cd $PWD && flock -n /tmp/nachholen.lock python3 ankauf.py nachholen >> ankauf.log 2>&1"
 ) | crontab -
 systemctl restart ps4bot-webhook
 sleep 2
@@ -65,5 +66,6 @@ if [ "$STATUS" != "active" ]; then
   exit 1
 fi
 echo "OK: Alles eingebaut. PS4-Spiele zaehlen jetzt $(python3 -c 'import json; print(json.load(open("pricelist.json"))["game_flat_price"])') EUR."
+[ -f nachholen.json ] || python3 ankauf.py nachholen_aus_log
 echo
 python3 ankauf.py zahlen

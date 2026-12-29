@@ -111,7 +111,8 @@ def nachricht(b, was, url, hinweis=""):
 # ---- Verhandeln -------------------------------------------------------------
 def ist_vb(ad):
     preis = ad.get("price") or {}
-    return preis.get("negotiable") is True or str(preis.get("price_type")).upper() == "NEGOTIABLE"
+    return preis.get("negotiable") is True or str(preis.get("price_type")).upper() in (
+        "NEGOTIABLE", "PLEASE_CONTACT")   # so nennt der Agent "VB", negotiable ist dort immer false
 
 
 def vorschlag(b):
@@ -217,6 +218,15 @@ def lead_merken(stufe, geraet, url, b):
         pass
 
 
+def nachholen(*args):
+    """Foto-Pruefung ausgefallen (z.B. KI-Guthaben leer): spaeter nochmal. Wirft nie einen Fehler."""
+    try:
+        import ankauf
+        ankauf.nachholen_merken(*args)
+    except Exception as e:
+        print("Nachholen:", e)
+
+
 def vormerken(*args):
     """Inserat ohne klaren Lead fuer die Morgenliste (ankauf.py) speichern. Wirft nie einen Fehler."""
     try:
@@ -267,6 +277,8 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     if not isinstance(preis, (int, float)) or isinstance(preis, bool):
         preis = 0
     a = analyse(ad, dict(pricelist, margin_threshold=gelb_schwelle(preis)))
+    if not a.get("gesamtwert") and str(a.get("begruendung")).startswith("Foto-Pruefung fehlgeschlagen"):
+        nachholen(nr, url, titel, "PS4", a["begruendung"])
     if a.get("verdacht_defekt") or not a.get("gesamtwert"):
         log(f"Anzeige {nr}: kein Lead, {a.get('begruendung') or 'Wert 0'}")
         return None

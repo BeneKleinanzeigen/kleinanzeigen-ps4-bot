@@ -187,6 +187,65 @@ class Morgenliste(Basis):
         self.assertEqual((len(p), max(map(len, p)) <= 3500), (4, True))
 
 
+class Nachholen(Basis):
+    def setUp(self):
+        super().setUp()
+        self.setze(K, "NACHHOLEN", self.ordner + "/n.json")
+        self.setze(K, "WARNUNG_DATEI", self.ordner + "/w")
+        self.setze(B, "vormerken", mock.Mock())
+        self.setze(L, "leise_senden", lambda env, t: self.leise.append(t))
+        self.setze(L, "als_gemeldet_merken", mock.Mock())
+        self.setze(L.W, "referenz_bloecke", list)
+        self.setze(altleads, "telegram", lambda env, t: self.laut.append(t))
+        self.setze(altleads, "lade_env", lambda: {"ANTHROPIC_API_KEY": "x"})
+
+    def lauf(self, ki, html):
+        import foto_check
+        with mock.patch.object(altleads, "hole_detail", return_value=html), \
+                mock.patch.object(foto_check, "webhook_analyse", ki), mock.patch.object(L.W, "pruefe", ki):
+            K.nachholen()
+        return K.load_json(K.NACHHOLEN, {})
+
+    def test_live_ausfall_wird_gemerkt(self):
+        aus = {"gesamtwert": 0, "begruendung": "Foto-Pruefung fehlgeschlagen: Claude-Fehler 400: credit balance"}
+        ad = {"ad_id": 123, "title": "PS4", "ad_url": "u", "price": {"amount": 70}}
+        self.assertIsNone(B.verarbeite(ad, {}, lambda *_: aus, None, None, lambda *_: None))
+        self.assertIn("123", K.load_json(K.NACHHOLEN, {}))
+        ad["ad_id"] = 5
+        B.verarbeite(ad, {}, lambda *_: {"gesamtwert": 0, "begruendung": "keine PS4"}, None, None, lambda *_: None)
+        self.assertNotIn("5", K.load_json(K.NACHHOLEN, {}))
+
+    def test_leer_warnt_einmal_und_wartet_dann_kommt_der_lead(self):
+        for nr in ("123", "1234"):
+            K.nachholen_merken(nr, "https://x/" + nr, "PS4 Slim", "PS4", "credit balance")
+        ki = mock.Mock(side_effect=ValueError("Claude-Fehler 400: credit balance"))
+        for _ in range(2):
+            self.assertEqual(len(self.lauf(ki, self.seite("70 €"))), 2)
+        self.assertEqual((ki.call_count, len(self.laut)), (2, 1))      # je Lauf nur ein Versuch, eine Warnung
+        self.assertIn("2 Inserate warten", self.laut[0])
+        gut = mock.Mock(return_value={"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10,
+                                      "gesamtwert": 144, "begruendung": ""})
+        self.assertEqual(self.lauf(gut, self.seite("70 €").replace("123", "123 1234")), {})
+        self.assertEqual(len(self.laut), 3)
+
+    def test_wii(self):
+        K.nachholen_merken("123", "https://x/123", "Nintendo Wii", "Wii", "Claude nicht erreichbar")
+        self.assertEqual(len(self.lauf(mock.Mock(return_value=(None, "Claude-Fehler 529")), self.seite("70 €"))), 1)
+        gut = mock.Mock(return_value=({"variante": "Wii", "wert": 134, "grund": None, "modell": "h + o"}, "3 Fotos"))
+        self.assertEqual(self.lauf(gut, self.seite("70 €")), {})
+        self.assertTrue(self.laut[0].startswith("🟢"))
+
+    def test_nicht_mehr_online_oder_zu_alt(self):
+        ki = mock.Mock()
+        K.nachholen_merken("123", "u", "PS4", "PS4", "x")
+        self.assertEqual(self.lauf(ki, None), {})
+        K.nachholen_merken("123", "u", "PS4", "PS4", "x")
+        with K._warteschlange() as d:
+            d["123"]["seit"] -= 49 * 3600
+        self.assertEqual(self.lauf(ki, self.seite()), {})
+        ki.assert_not_called()
+
+
 class MerkDatei(Basis):
     def test_kaputte_datei(self):
         p = self.ordner + "/state.json"

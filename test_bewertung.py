@@ -106,6 +106,10 @@ class Ablauf(unittest.TestCase):
         self.assertIn("für 80 € plus Versand", self.leise[-1])     # nie mehr als 30 % weniger
         self.assertEqual((self.laut, self.gruppe[-2:]), ([], self.leise[-2:]))
 
+    def test_vb_wie_der_agent_es_liefert(self):
+        self.assertTrue(B.ist_vb({"price": {"price_type": "PLEASE_CONTACT", "negotiable": False}}))
+        self.assertFalse(B.ist_vb({"price": {"price_type": "SPECIFIED_AMOUNT", "negotiable": False}}))
+
     def test_plus_minus_null_kommt_nicht_sofort(self):
         self.assertEqual([self.los(p, vb=True) for p in (114, 118, 120)], ["ROT"] * 3)
         self.assertEqual((self.laut, self.leise, self.gruppe), ([], [], []))

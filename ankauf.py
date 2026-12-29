@@ -9,6 +9,7 @@ Mehr Ankauf ohne mehr KI-Kosten (Bene, 28.12.2026: 1000 EUR Ware am Tag, Januar 
 3) Merk-Datei des Live-Bots (state.json) sicher speichern, damit sie nicht wieder kaputtgeht.
 
    python3 ankauf.py morgenliste  heutige Liste pruefen und um 8 Uhr schicken (cron)
+   python3 ankauf.py nachholen    ausgefallene Foto-Pruefungen wiederholen (cron, alle 10 Minuten)
    python3 ankauf.py probe        heutige Liste nur anzeigen
    python3 ankauf.py zahlen       wie viele Inserate kamen, wo gehen sie verloren, was wurde gemeldet
 """
@@ -30,6 +31,9 @@ from zoneinfo import ZoneInfo
 import bewertung as B
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+NACHHOLEN = os.path.join(HERE, "nachholen.json")
+WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
+NACHHOLEN_STUNDEN = 48
 GEMERKT = os.path.join(HERE, "morgenliste.json")
 PAUSE_DATEI = os.path.join(HERE, "ankauf_pause")   # nach einer Ablehnung durch Kleinanzeigen
 PAUSE_SEK = 2 * 3600
@@ -328,7 +332,119 @@ def morgenliste(probe=False):
     B.in_gruppe(pakete(gruppe) + ([VORLAGE] if zeilen else []))
 
 
-# ---- 3) Zahlen ---------------------------------------------------------------------
+# ---- 3) Ausgefallene Foto-Pruefungen nachholen -----------------------------------------
+@contextmanager
+def _warteschlange():
+    with _SPERRE, open(NACHHOLEN + ".lock", "w") as sperre:
+        fcntl.flock(sperre, fcntl.LOCK_EX)
+        daten = load_json(NACHHOLEN, {})
+        yield daten
+        _schreibe(NACHHOLEN, daten)
+
+
+def nachholen_merken(nr, url, titel, geraet, grund, direkt=True):
+    with _warteschlange() as d:
+        alt = d.get(str(nr), {})
+        d[str(nr)] = {"url": url, "titel": titel, "geraet": geraet, "grund": str(grund)[:300], "direkt": direkt,
+                      "seit": alt.get("seit", time.time()), "versuche": alt.get("versuche", 0) + 1}
+
+
+def guthaben_warnung(daten, env, A):
+    n = sum("credit balance" in e["grund"] for e in daten.values())
+    try:
+        frisch = time.time() - os.path.getmtime(WARNUNG_DATEI) < 6 * 3600
+    except OSError:
+        frisch = False
+    if n and not frisch:
+        with open(WARNUNG_DATEI, "w") as f:
+            f.write(str(n))
+        A.telegram(env, f"⚠️ KI-Guthaben ist leer: {n} Inserate warten auf die Foto-Prüfung. Bitte aufladen: "
+                        "https://console.anthropic.com/settings/billing\nDanach hole ich sie automatisch nach.")
+
+
+def nachholen():
+    """Alle 10 Minuten: wartende Inserate nochmal pruefen, wenn sie noch online sind."""
+    grenze = time.time() - NACHHOLEN_STUNDEN * 3600
+    if not load_json(NACHHOLEN, {}) or pausiert():
+        return
+    import altleads as A
+    import foto_check
+    import wii_live as L
+    env = A.lade_env()
+    with _warteschlange() as d:
+        for nr in [k for k, e in d.items() if e["seit"] < grenze or e["versuche"] > 60]:
+            del d[nr]
+        warten = dict(d)
+    for nr, e in list(warten.items())[:20]:
+        vorher = e["versuche"]
+        try:
+            ergebnis = _einmal_nachholen(nr, e, env, A, L, foto_check)
+        except A.Geblockt as f:
+            pause_setzen(f)
+            break
+        except Exception as f:
+            ergebnis = f"Fehler: {f}"
+        with _warteschlange() as d:
+            neu = d.get(nr, {})
+            fehlt_noch = neu.get("versuche", 0) > vorher   # die Foto-Pruefung ist wieder ausgefallen
+            if not fehlt_noch:
+                d.pop(nr, None)
+        print(f"{berlin():%d.%m. %H:%M} nachgeholt {e['geraet']} {nr} -> "
+              f"{'wieder ausgefallen, spaeter nochmal' if fehlt_noch else ergebnis}")
+        if fehlt_noch:   # Guthaben noch leer: die anderen gar nicht erst versuchen
+            break
+    guthaben_warnung(load_json(NACHHOLEN, {}), env, A)
+
+
+def _einmal_nachholen(nr, e, env, A, L, foto_check):
+    html = A.hole_detail(e["url"])
+    time.sleep(2)
+    preis, vb = lies_preis(html, A) if html and nr in html else (None, False)
+    if not preis or reserviert(html):
+        return "nicht mehr online"
+
+    def laut(t):
+        A.telegram(env, t)
+
+    def leise(t):
+        L.leise_senden(env, t)
+    if e["geraet"] == "Wii":
+        L.W.REFERENZ[:] = L.W.referenz_bloecke()
+        a = {"id": nr, "titel": e["titel"], "url": e["url"], "preis": preis,
+             "preis_text": f"{preis} €" + (" VB" if vb else ""), "direkt": e["direkt"]}
+        lead, text, a = L.pruefe_inserat(a, env, datetime.now())
+        if lead:
+            L.als_gemeldet_merken(a)
+            L.melde(a, laut, leise, B.in_gruppe)
+        return text
+    d = A.parse_detail(html)
+    titel = e["titel"] or A.text((re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S) or [None, ""])[1])
+    ad = {"ad_id": nr, "title": titel, "ad_url": e["url"], "description": d.get("beschreibung") or "",
+          "price": {"amount": preis, "negotiable": vb}, "images": d.get("bilder") or []}
+
+    def analyse(ad, pl):
+        try:
+            return foto_check.webhook_analyse(ad["images"], ad["title"], ad["description"], preis, pl)
+        except Exception as f:   # wie im Live-Bot
+            return {"gesamtwert": 0, "begruendung": f"Foto-Pruefung fehlgeschlagen: {f}"}
+    return B.verarbeite(ad, B.PREISE, analyse, laut, leise) or "kein Lead"
+
+
+def nachholen_aus_log(tage=5):
+    """Einmalig beim Einbau: PS4, deren Foto-Pruefung in den letzten Tagen am leeren Guthaben scheiterte."""
+    import altleads as A
+    heute = datetime.now()
+    daten = {f"{heute - timedelta(days=i):%d.%m.}" for i in range(tage)}
+    n = 0
+    for zeile in _ende(os.path.join(HERE, "log.txt")):
+        m = re.search(r"Anzeige (\d+).*credit balance", zeile)
+        if m and zeile[:6] in daten:
+            nachholen_merken(m[1], f"{A.BASE}/s-anzeige/{m[1]}", "", "PS4", "aus dem Protokoll")
+            n += 1
+    print(f"{n} ausgefallene PS4-Pruefungen werden in den naechsten Minuten nachgeholt.")
+
+
+# ---- 4) Zahlen ---------------------------------------------------------------------
 def _ende(pfad, mb=30):
     try:
         with open(pfad, "rb") as f:
@@ -403,6 +519,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["morgenliste"]:
         if berlin().hour == LISTE_UHR - 1:   # cron laeuft stuendlich um halb, so passt es Sommer wie Winter
             morgenliste()
+    elif sys.argv[1:] == ["nachholen"]:
+        nachholen()
+    elif sys.argv[1:] == ["nachholen_aus_log"]:
+        nachholen_aus_log()
     elif sys.argv[1:] == ["probe"]:
         morgenliste(probe=True)
     elif sys.argv[1:] == ["zahlen"]:
