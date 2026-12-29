@@ -2,8 +2,7 @@
 """
 Mehr Ankauf ohne mehr KI-Kosten (Bene, 28.12.2026: 1000 EUR Ware am Tag, Januar bis Februar).
 
-1) Inserate ohne "Direkt kaufen" (PS4): bisher ungeprueft uebersprungen. Jetzt werden sie geprueft, wenn
-   das Verkaeuferkonto mind. 6 Monate alt ist und kein Betrugs-Text drinsteht (kostenlose Vorpruefung).
+1) PS4 ohne "Direkt kaufen": ausgeschaltet, siehe PS4_OHNE_DIREKTKAUF.
 2) Morgenliste: jedes ausgewertete Inserat, bei dem Bene zum Angebotspreis mindestens bei 0 EUR rauskommt
    und das kein klarer Lead war, wird gespeichert. 4 Tage spaeter um 8 Uhr kommt es in einer Liste mit
    Gebot und Verkaeufer-Text, wenn es noch online ist. Keine KI: die Auswertung ist gespeichert.
@@ -37,6 +36,9 @@ PAUSE_SEK = 2 * 3600
 
 KONTO_TAGE = 180            # ohne "Direkt kaufen" (gleiche Grenze wie bei der Wii)
 MIN_PREIS = 20
+# Bene, 29.12.: PS4 ohne "Direkt kaufen" vorerst nicht (keine Ueberweisung, PayPal-Zugriff fehlt noch).
+# Auf True setzen und den Bot neu starten, wenn es so weit ist.
+PS4_OHNE_DIREKTKAUF = False
 LISTE_MIN_GEWINN = 0        # EUR Gewinn zum vollen Angebotspreis
 LISTE_TAGE = 4
 LISTE_UHR = 8               # deutsche Zeit, geprueft wird ab 7:30
@@ -134,6 +136,8 @@ def vorpruefung(ad, detail, warnwoerter, jetzt=None):
 
 def ohne_direktkauf_ok(ad, log=print):
     """True = trotzdem pruefen. Vermerkt den Hinweis fuer die Nachricht im Inserat. Wirft nie."""
+    if not PS4_OHNE_DIREKTKAUF:
+        return False
     try:
         preis = (ad.get("price") or {}).get("amount")
         titel = (ad.get("title") or "").lower()

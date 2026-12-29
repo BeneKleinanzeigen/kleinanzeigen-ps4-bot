@@ -1,5 +1,5 @@
 #!/bin/bash
-# Baut ein: PS4 ohne "Direkt kaufen", Morgenliste, sichere Merk-Datei, PS4-Spiele 4 EUR, Einkaufssumme im 22-Uhr-Bericht.
+# Baut ein: Morgenliste, sichere Merk-Datei, PS4-Spiele 4 EUR, Einkaufssumme im 22-Uhr-Bericht.
 # Aufruf:         bash ankauf_einbauen.sh <Adresse des Commits auf raw.githubusercontent.com>
 # Rueckgaengig:   bash ankauf_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
@@ -43,6 +43,7 @@ import foto_check
 import ki_kosten
 import wii_live as L
 foto_check.webhook_analyse, ki_kosten.bericht, ankauf.B.vormerken
+ankauf.berlin()
 for modul, namen in ((L.W, "pruefe referenz_bloecke"),
                      (L.A, "hole_detail parse_detail WARN_WOERTER text zahl telegram lade_env Geblockt")):
     for n in namen.split():

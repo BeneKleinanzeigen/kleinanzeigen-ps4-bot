@@ -93,19 +93,10 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((len(self.laut), len(self.leise)), (2, 2))  # GELB: Lead und Verkaeufer-Text
         self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
 
-    def test_verhandeln(self):
-        # VK 134 -> Zielpreis 76, GELB bis 101,82, 30 % Nachlass erreicht bei 108,57
-        self.assertEqual(self.los(105, vb=True), "VERHANDELN")
-        self.assertTrue(self.leise[0].startswith(
-            "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
-            "Angebot 105 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
-        self.assertIn("76 €", self.leise[1])
-        self.assertEqual(self.los(109, vb=True), "ROT")           # zu weit weg
-        self.assertEqual(self.los(105), "ROT")                    # Festpreis
-        self.assertEqual(self.los(51, wert=68, vb=True), "ROT")   # unter 25 EUR Gewinn zum Zielpreis
-        self.assertIsNone(self.los(100, vb=True, description="defekt"))
-        self.assertEqual((len(self.leise), self.laut), (2, []))
-        self.assertEqual(self.gruppe, self.leise)
+    def test_knappe_inserate_kommen_nicht_sofort(self):
+        self.assertEqual([self.los(p, vb=True) for p in (102, 105, 118)], ["ROT"] * 3)
+        self.assertEqual((self.laut, self.leise, self.gruppe), ([], [], []))
+        self.assertEqual(B.vormerken.call_count, 3)      # aber alle fuer die Morgenliste
 
     def test_gelb_vb_bekommt_text(self):
         self.assertEqual(self.los(95, vb=True), "GELB")

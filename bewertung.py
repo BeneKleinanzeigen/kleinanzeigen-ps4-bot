@@ -4,14 +4,13 @@ Bewertung der PS4- und Wii-Inserate nach PROZENTUALER MARGE (Bene, 23.12.2026).
 Ersetzt die alte Regel "mindestens 30 EUR Marge".
 
   EK = Angebotspreis x 1,05 + 6,99      Gewinn = VK - EK      Marge = Gewinn / VK
-  Gemeldet wird nur ab 15 EUR Gewinn, und dann sofort (28.12.: etwas lockerer, dafuer mehr verhandeln):
+  Gemeldet wird nur ab 15 EUR Gewinn, und dann sofort (28.12.: etwas lockerer):
   TOP   ab 45 %  -> mit Ton
   GRUEN ab 35 %  -> mit Ton
   GELB  ab 15 %  -> ohne Ton
   Alle Meldungen gehen auch in die WhatsApp-Gruppe.
-  Verhandeln: Inserat verfehlt die Grenzen, lohnt sich aber zum Zielpreis (VB bis 30 % Nachlass,
-  Festpreis bis 20 %) -> ohne Ton,
-  mit fertigem Text fuer den Verkaeufer. Der Bot schreibt nie selbst an Verkaeufer.
+  0 bis 15 EUR Gewinn: nicht sofort, sondern 4 Tage spaeter in der Morgenliste (ankauf.py) zum Verhandeln.
+  Der Bot schreibt nie selbst an Verkaeufer.
   Alles andere (ROT), defekt, gesperrt, keine PS4 -> keine Meldung, nur Protokoll
 
 Rechenbeispiel zeigen:  python3 bewertung.py test
@@ -36,9 +35,8 @@ MIN_GEWINN = Decimal("15")
 ZIEL_GEWINN = Decimal("20")                # so viel Gewinn sollen Zielpreis, GRUEN und TOP mindestens bringen
 MARGE_TOP, MARGE_GRUEN, MARGE_GELB = Decimal("0.45"), Decimal("0.35"), Decimal("0.15")
 MARGE_WARNUNG = Decimal("0.60")
-VERHANDELN_MAX_NACHLASS = Decimal("0.30")  # VB: Zielpreis hoechstens 30 % unter dem Angebot
+VERHANDELN_MAX_NACHLASS = Decimal("0.30")  # Verkaeufer-Text bei GELB und VB: hoechstens 30 % weniger bieten
 FESTPREIS_MAX_NACHLASS = Decimal("0.20")   # ohne VB
-VERHANDELN_MIN_GEWINN = Decimal("25")      # Gewinn, wenn der Zielpreis klappt
 
 SYMBOL = {"TOP": "🔥", "GRUEN": "🟢", "GELB": "🟡", "ROT": "🔴"}
 NAME = {"PS4": "PS4 Fat", "PS4 Slim": "PS4 Slim", "PS4 Pro": "PS4 Pro"}
@@ -119,31 +117,12 @@ def nachlass_ok(b, vb):
     return b["zielpreis"] >= b["angebot"] * (1 - (VERHANDELN_MAX_NACHLASS if vb else FESTPREIS_MAX_NACHLASS))
 
 
-def lohnt_verhandeln(b, vb):
-    """Fuer Inserate, die zum Angebotspreis kein Lead sind."""
-    return (nachlass_ok(b, vb)
-            and bewerte(b["vk"], b["zielpreis"])["gewinn"] >= VERHANDELN_MIN_GEWINN)
-
-
 def biete_zeile(z):
     return f"🤝 BIETE {euro(z['angebot'])} | {ganz(z['marge'] * 100)} % Marge | {ganz(z['gewinn'])} € Gewinn"
 
 
 def ek_zeile(z):
     return f"EK bei {euro(z['angebot'])}: {euro(z['ek'])} (inkl. 5 % + 6,99 € Versand)"
-
-
-def verhandeln_nachricht(b, was, url, genau_geprueft=False, hinweis="", vb=True):
-    z = bewerte(b["vk"], b["zielpreis"])
-    zeilen = [
-        biete_zeile(z),
-        was,
-        f"Angebot {euro(b['angebot'])} {'VB' if vb else 'Festpreis'} | {ek_zeile(z)} | VK {euro(b['vk'])}"]
-    if not genau_geprueft:
-        zeilen.append("Fotos nur schnell geprüft, bitte selbst kurz ansehen")
-    if hinweis:
-        zeilen.append(hinweis)
-    return "\n".join(zeilen + [url])
 
 
 def verkaeufer_text(b, geraet="PS4", ohne_direkt=False):
@@ -195,10 +174,6 @@ def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="
             leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(b, geraet, ohne_direkt)]
         else:
             leise_texte = [text] + ([kauf_text(b, geraet)] if ohne_direkt else [])
-    elif lohnt_verhandeln(b, vb):
-        stufe = "VERHANDELN"
-        leise_texte = [verhandeln_nachricht(b, was, url, genau_geprueft, hinweis, vb),
-                       verkaeufer_text(b, geraet, ohne_direkt)]
     for t in leise_texte:
         leise(t)
     if gruppe and leise_texte:
@@ -282,11 +257,9 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     stufe = melden(b, inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), url,
                    ist_vb(ad), genau, laut, leise, hinweis=ad.get("_hinweis") or "", gruppe=in_gruppe,
                    ohne_direkt=bool(ad.get("_ohne_direkt")))
-    if stufe in ("ROT", "VERHANDELN", "GELB"):  # in 4 Tagen verhandeln (ohne KI)
+    if stufe in ("ROT", "GELB"):  # in 4 Tagen verhandeln (ohne KI)
         vormerken(nr, url, titel, "PS4", b, bool(ad.get("_ohne_direkt")),
                   inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), genau, stufe != "ROT")
-    if stufe == "VERHANDELN":
-        log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
     return stufe
 
 

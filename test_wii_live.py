@@ -47,12 +47,10 @@ class WiiLive(unittest.TestCase):
         self.assertIsNone(self.los(27, wert=50))   # 29 % aber nur 14,66 EUR
 
     def test_verhandeln(self):
-        self.assertEqual(self.los(76, vb=True), "VERHANDELN")
-        self.assertIn("deine Wii", self.leise[1])
-        self.assertIsNone(self.los(76, vb=True, modell="haiku"))
-        self.assertIsNone(self.los(90, vb=True))
+        self.assertIsNone(self.los(76, vb=True))         # erst in der Morgenliste
         self.assertEqual(self.los(68, vb=True), "GELB")
         self.assertEqual(len(self.leise), 2)
+        self.assertIn("deine Wii", self.leise[1])
 
     def test_defekt_ohne_ki(self):
         self.assertIsNone(self.los(45, text="Laufwerk funktioniert nicht"))

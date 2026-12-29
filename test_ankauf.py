@@ -51,6 +51,14 @@ class Basis(unittest.TestCase):
 
 
 class OhneDirektkauf(Basis):
+    def setUp(self):
+        super().setUp()
+        self.setze(K, "PS4_OHNE_DIREKTKAUF", True)
+
+    def test_ist_ausgeschaltet(self):
+        self.setze(K, "PS4_OHNE_DIREKTKAUF", False)
+        self.assertEqual(self.los(self.seite())[::2], (False, False))
+
     def los(self, html, **ad):
         ad = {"ad_id": 1, "title": "PS4 Slim", "ad_url": "u", "price": {"amount": 80}, **ad}
         abruf = mock.Mock(side_effect=html) if isinstance(html, Exception) else mock.Mock(return_value=html)

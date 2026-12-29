@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Patch 7 fuer webhook_server.py (Live-Bot), braucht ankauf.py im selben Ordner:
-  - PS4-Inserate ohne "Direkt kaufen" kommen nach einer Vorpruefung auch dran
+  - PS4-Inserate ohne "Direkt kaufen" kommen nach einer Vorpruefung auch dran (in ankauf.py ausgeschaltet)
   - state.json wird sicher gelesen und gespeichert
 Passt eine Stelle nicht, wird NICHTS geaendert.  Aufruf: python3 patch_ankauf.py <webhook_server.py>
 """
