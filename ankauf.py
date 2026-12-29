@@ -243,7 +243,7 @@ def eintrag_text(i, e, preis, vb):
         zeilen.append("ℹ️ ohne Direkt kaufen")
     geraet = "Wii U" if e["was"].startswith("Wii U") else e["geraet"]
     return ("\n".join(zeilen + [e["url"]]),
-            B.verkaeufer_text({"zielpreis": int(z["angebot"])}, geraet, e["ohne_direkt"]))
+            B.verkaeufer_text(z, geraet, e["ohne_direkt"] and geraet == "PS4"))
 
 
 def pakete(bloecke, laenge=3500):

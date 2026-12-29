@@ -90,7 +90,7 @@ class OhneDirektkauf(Basis):
             self.assertEqual(B.verarbeite(ad, {}, lambda *_: a, self.laut.append, self.leise.append,
                                           lambda *_: None), stufe)
             self.assertTrue(any(K.HINWEIS_OHNE in t for t in liste), stufe)
-            self.assertIn(f"für {preis} € plus Versand", self.leise[-1])
+            self.assertIn(f"für {min(preis, 76)} € plus Versand", self.leise[-1])
             self.assertEqual(self.gruppe[-1], self.leise[-1])
 
 

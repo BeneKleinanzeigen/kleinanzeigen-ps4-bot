@@ -6,7 +6,7 @@ Schaut bei jedem Aufruf die erste Suchseite "wii" (Konsolen, neueste zuerst) an.
 das noch nicht gesehen wurde, wird mit denselben Regeln wie die Wii-Alt-Suche geprueft
 (Konto >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
 Benes Preisliste als VK) und nach Marge in Prozent bewertet, genau wie die PS4 (bewertung.py):
-TOP/GRUEN sofort mit Ton, GELB ohne Ton, alle auch in die WhatsApp-Gruppe.
+TOP/GRUEN sofort mit Ton, GELB und Verhandlungs-Leads ohne Ton, alle auch in die WhatsApp-Gruppe.
 
 Laeuft per cron jede Minute (siehe wii_live_einrichten.sh):
     * * * * * cd /root/ps4bot && flock -n /tmp/wii_live.lock python3 wii_live.py >> wii_live.log 2>&1
@@ -130,8 +130,8 @@ def pruefe_inserat(a, env, jetzt):
     if b["stufe"] in ("ROT", "GELB"):              # in 4 Tagen verhandeln (ohne KI)
         B.vormerken(a["id"], a["url"], a["titel"], "Wii", b, not a.get("direkt"),
                     W.inhalt_text(a).replace(" | ", ", "), a["genau"],
-                    b["stufe"] == "GELB")
-    return b["stufe"] != "ROT", text_, a
+                    b["gewinn"] >= B.VERHANDELN_AB_GEWINN)
+    return b["stufe"] != "ROT" or b["gewinn"] >= B.VERHANDELN_AB_GEWINN, text_, a
 
 
 def ist_vb(a, html):

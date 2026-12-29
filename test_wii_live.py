@@ -33,7 +33,7 @@ class WiiLive(unittest.TestCase):
         return L.melde(a, self.laut.append, self.leise.append) if lead else None
 
     def test_stufen(self):
-        self.assertEqual([self.los(p) for p in (45, 54, 68, 76)], ["TOP", "GRUEN", "GELB", None])
+        self.assertEqual([self.los(p) for p in (45, 54, 68, 76, 84)], ["TOP", "GRUEN", "GELB", "VERHANDELN", None])
 
     def test_format(self):
         self.los(54)
@@ -43,11 +43,13 @@ class WiiLive(unittest.TestCase):
         self.los(54, direkt=False)
         self.assertIn("ohne Sicher bezahlen", self.laut[0])
 
-    def test_unter_15_euro_gewinn_kein_lead(self):
-        self.assertIsNone(self.los(27, wert=50))   # 29 % aber nur 14,66 EUR
+    def test_unter_15_euro_gewinn_nur_verhandeln(self):
+        self.assertEqual(self.los(27, wert=50), "VERHANDELN")   # 29 % aber nur 14,66 EUR
 
     def test_verhandeln(self):
-        self.assertIsNone(self.los(76, vb=True))         # erst in der Morgenliste
+        self.assertEqual(self.los(76), "VERHANDELN")
+        self.assertIn("deine Wii", self.leise[1])
+        self.assertIsNone(self.los(84, vb=True))         # 4,81 EUR Gewinn: erst in der Morgenliste
         self.assertEqual(self.los(68, vb=True), "GELB")
         self.assertEqual(len(self.leise), 2)
         self.assertIn("deine Wii", self.leise[1])
