@@ -122,10 +122,10 @@ def berlin_jetzt():
         return datetime.now()
 
 
-def lade(datei=DATEI):
+def lade(datei=None):
     out = []
     try:
-        for z in open(datei, encoding="utf-8"):
+        for z in open(datei or DATEI, encoding="utf-8"):
             try:
                 out.append(json.loads(z))
             except Exception:
