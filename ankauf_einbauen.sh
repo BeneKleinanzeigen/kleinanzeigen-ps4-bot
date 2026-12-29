@@ -66,6 +66,6 @@ if [ "$STATUS" != "active" ]; then
   exit 1
 fi
 echo "OK: Alles eingebaut. PS4-Spiele zaehlen jetzt $(python3 -c 'import json; print(json.load(open("pricelist.json"))["game_flat_price"])') EUR."
-[ -f nachholen.json ] || python3 ankauf.py nachholen_aus_log
+python3 ankauf.py nachholen_aus_log
 echo
 python3 ankauf.py zahlen

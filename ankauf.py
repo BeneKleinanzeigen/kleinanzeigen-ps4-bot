@@ -33,6 +33,7 @@ import bewertung as B
 HERE = os.path.dirname(os.path.abspath(__file__))
 NACHHOLEN = os.path.join(HERE, "nachholen.json")
 WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
+AUS_LOG_FERTIG = os.path.join(HERE, "aus_log_fertig")
 NACHHOLEN_STUNDEN = 48
 GEMERKT = os.path.join(HERE, "morgenliste.json")
 PAUSE_DATEI = os.path.join(HERE, "ankauf_pause")   # nach einer Ablehnung durch Kleinanzeigen
@@ -398,6 +399,8 @@ def nachholen():
 
 def _einmal_nachholen(nr, e, env, A, L, foto_check):
     html = A.hole_detail(e["url"])
+    if not html and e["url"].endswith(f"/{nr}"):   # aus dem Protokoll: nur die Nummer ist bekannt
+        html = A.hole_detail(f"{A.BASE}/s-anzeige/{e['geraet'].lower()}/{nr}-279-1")
     time.sleep(2)
     preis, vb = lies_preis(html, A) if html and nr in html else (None, False)
     if not preis or reserviert(html):
@@ -411,7 +414,10 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
     if e["geraet"] == "Wii":
         L.W.REFERENZ[:] = L.W.referenz_bloecke()
         a = {"id": nr, "titel": e["titel"], "url": e["url"], "preis": preis,
-             "preis_text": f"{preis} €" + (" VB" if vb else ""), "direkt": e["direkt"]}
+             "preis_text": f"{preis} €" + (" VB" if vb else ""),
+             "direkt": bool(A.parse_detail(html).get("sicher")) if e["direkt"] is None else e["direkt"]}
+        if not L.titel_ok(a):
+            return "Titel passt nicht"
         lead, text, a = L.pruefe_inserat(a, env, datetime.now())
         if lead:
             L.als_gemeldet_merken(a)
@@ -431,17 +437,32 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
 
 
 def nachholen_aus_log(tage=5):
-    """Einmalig beim Einbau: PS4, deren Foto-Pruefung in den letzten Tagen am leeren Guthaben scheiterte."""
+    """Einmalig beim Einbau, aus den Protokollen der letzten Tage: Inserate, deren Foto-Pruefung ausfiel (Guthaben
+    leer), und Wii mit "verkaufe" im Titel, die bis zum 29.12. faelschlich aussortiert wurden."""
+    if os.path.exists(AUS_LOG_FERTIG):
+        return
     import altleads as A
     heute = datetime.now()
     daten = {f"{heute - timedelta(days=i):%d.%m.}" for i in range(tage)}
-    n = 0
+    fertig = set(re.findall(r"nachgeholt \w+ (\d+) -> (?!wieder)", "\n".join(_ende(os.path.join(HERE, "ankauf.log")))))
+    funde = {}
     for zeile in _ende(os.path.join(HERE, "log.txt")):
         m = re.search(r"Anzeige (\d+).*credit balance", zeile)
         if m and zeile[:6] in daten:
-            nachholen_merken(m[1], f"{A.BASE}/s-anzeige/{m[1]}", "", "PS4", "aus dem Protokoll")
-            n += 1
-    print(f"{n} ausgefallene PS4-Pruefungen werden in den naechsten Minuten nachgeholt.")
+            funde[m[1]] = ("", "PS4", True)
+    for zeile in _ende(os.path.join(HERE, "wii_live.log")):
+        m = re.match(r"\d\d\.\d\d\. \d\d:\d\d \S+ EUR (.*) \(Nr\. (\d+)\) -> (.*)", zeile)
+        if m and zeile[:6] in daten and (m[3].startswith("Foto-Pruefung fehlgeschlagen") or (
+                m[3].startswith("Titel passt nicht") and "verkauf" in m[1].lower())):
+            funde[m[2]] = (m[1], "Wii", None)
+    for nr in fertig:
+        funde.pop(nr, None)
+    for nr, (titel, geraet, direkt) in funde.items():
+        nachholen_merken(nr, f"{A.BASE}/s-anzeige/{nr}", titel, geraet, "aus dem Protokoll", direkt)
+    with open(AUS_LOG_FERTIG, "w") as f:
+        f.write(str(len(funde)))
+    c = Counter(g for _, g, _ in funde.values())
+    print(f"Aus den letzten {tage} Tagen werden jetzt nachgeholt: {c['PS4']} PS4, {c['Wii']} Wii (dauert bis zu einer Stunde).")
 
 
 # ---- 4) Zahlen ---------------------------------------------------------------------

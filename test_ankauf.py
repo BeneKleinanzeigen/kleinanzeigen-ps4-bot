@@ -235,6 +235,26 @@ class Nachholen(Basis):
         self.assertEqual(self.lauf(gut, self.seite("70 €")), {})
         self.assertTrue(self.laut[0].startswith("🟢"))
 
+    def test_aus_dem_protokoll(self):
+        self.setze(K, "HERE", self.ordner)
+        self.setze(K, "AUS_LOG_FERTIG", self.ordner + "/f")
+        tag = f"{datetime.now():%d.%m.}"
+        with open(self.ordner + "/log.txt", "w") as f:
+            f.write(f"{tag} 10:00:00 Anzeige 11: kein Lead, Foto-Pruefung fehlgeschlagen: Your credit balance is\n"
+                    f"{tag} 10:00:00 Anzeige 12: kein Lead, Foto-Pruefung fehlgeschlagen: Your credit balance is\n"
+                    f"{tag} 10:00:00 Anzeige 13: kein Lead, keine PS4\n")
+        with open(self.ordner + "/wii_live.log", "w") as f:
+            f.write(f"{tag} 10:00 50 EUR Verkaufe Wii (Konsole) (Nr. 21) -> Titel passt nicht\n"
+                    f"{tag} 10:00 50 EUR Wii defekt (Nr. 22) -> Titel passt nicht\n"
+                    f"{tag} 10:00 50 EUR Wii (Nr. 23) -> Foto-Pruefung fehlgeschlagen: Claude-Fehler 400\n"
+                    f"{tag} 10:00 50 EUR Verkaufe Wii (Nr. 24) -> ROT (VK 1)\n")
+        with open(self.ordner + "/ankauf.log", "w") as f:
+            f.write(f"{tag} 10:00 nachgeholt PS4 12 -> TOP\n{tag} 10:00 nachgeholt PS4 11 -> wieder ausgefallen\n")
+        K.nachholen_aus_log()
+        d = K.load_json(K.NACHHOLEN, {})
+        self.assertEqual({k: (e["geraet"], e["titel"]) for k, e in d.items()},
+                         {"11": ("PS4", ""), "21": ("Wii", "Verkaufe Wii (Konsole)"), "23": ("Wii", "Wii")})
+
     def test_nicht_mehr_online_oder_zu_alt(self):
         ki = mock.Mock()
         K.nachholen_merken("123", "u", "PS4", "PS4", "x")

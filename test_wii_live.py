@@ -54,6 +54,13 @@ class WiiLive(unittest.TestCase):
         self.assertEqual(len(self.leise), 2)
         self.assertIn("deine Wii", self.leise[1])
 
+    def test_titel(self):
+        for ok, titel in ((True, "Verkaufe Nintendo Wii"), (True, "old school wii zu verkaufen"),
+                          (True, "Wii Konsole, kein Tausch"), (False, "Kaufe Wii Konsole"), (False, "Suche Wii"),
+                          (False, "Ankauf Wii"), (False, "Tausche Wii Konsole"), (False, "Wii defekt zu verkaufen"),
+                          (False, "Verkaufe Wii Controller")):
+            self.assertEqual(L.titel_ok({"titel": titel, "preis": 50}), ok, titel)
+
     def test_defekt_ohne_ki(self):
         self.assertIsNone(self.los(45, text="Laufwerk funktioniert nicht"))
         self.assertIsNone(self.schwelle)

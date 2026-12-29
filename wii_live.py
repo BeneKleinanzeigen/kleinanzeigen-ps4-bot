@@ -81,9 +81,17 @@ def fingerabdruck(a):
     return f"{t}|{a['preis'] or 0}|{o}"
 
 
+# In W.SCHLECHTE_WOERTER steckt "kaufe" auch in "verkaufe" und "zu verkaufen": diese Woerter nur als ganzes Wort
+GANZE_WOERTER = {"kaufe": r"\b(kaufe|kaufen)\b", "suche": r"\bsuche\b", "tausch": r"^\s*tausch|\btausche\b"}
+
+
+def schlechter_titel(tl):
+    return any(re.search(GANZE_WOERTER[w], tl) if w in GANZE_WOERTER else w in tl for w in W.SCHLECHTE_WOERTER)
+
+
 def titel_ok(a):
     tl = " " + a["titel"].lower() + " "
-    if any(w in tl for w in W.SCHLECHTE_WOERTER):
+    if schlechter_titel(tl):
         return False
     if not W.WII_PFLICHT.search(tl):
         return False
