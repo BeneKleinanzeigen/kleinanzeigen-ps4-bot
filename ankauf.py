@@ -2,7 +2,8 @@
 """
 Mehr Ankauf ohne mehr KI-Kosten (Bene, 28.12.2026: 1000 EUR Ware am Tag, Januar bis Februar).
 
-1) PS4 ohne "Direkt kaufen": ausgeschaltet, siehe PS4_OHNE_DIREKTKAUF.
+1) PS4 ohne "Direkt kaufen": kostenlose Vorpruefung (Konto ab 6 Monaten, kein Betrugs-Text), dann wie alle anderen.
+   Der Verkaeufer-Text fragt nach "Sicher bezahlen". Schalter: PS4_OHNE_DIREKTKAUF.
 2) Morgenliste: jedes ausgewertete Inserat, bei dem Bene zum Angebotspreis mindestens bei 0 EUR rauskommt
    und das kein klarer Lead war, wird gespeichert. 4 Tage spaeter um 8 Uhr kommt es in einer Liste mit
    Gebot und Verkaeufer-Text, wenn es noch online ist. Keine KI: die Auswertung ist gespeichert.
@@ -44,9 +45,8 @@ PAUSE_SEK = 2 * 3600
 
 KONTO_TAGE = 180            # ohne "Direkt kaufen" (gleiche Grenze wie bei der Wii)
 MIN_PREIS = 20
-# Bene, 29.12.: PS4 ohne "Direkt kaufen" vorerst nicht (keine Ueberweisung, PayPal-Zugriff fehlt noch).
-# Auf True setzen und den Bot neu starten, wenn es so weit ist.
-PS4_OHNE_DIREKTKAUF = False
+# Bene, 29.12.: PS4 ohne "Direkt kaufen" pruefen, wenn das Konto 6 Monate alt ist, und nach "Sicher bezahlen" fragen.
+PS4_OHNE_DIREKTKAUF = True
 LISTE_MIN_GEWINN = 0        # EUR Gewinn zum vollen Angebotspreis
 LISTE_TAGE = 4
 LISTE_UHR = 8               # deutsche Zeit, geprueft wird ab 7:30
@@ -55,8 +55,9 @@ NACHLASS_MIN, NACHLASS_MAX = 0.20, 0.30
 VORLAGE = ("Hallo, ich interessiere mich für deine Konsole. Würdest du sie mir für ___ € plus Versand verkaufen? "
            "Ich könnte direkt bezahlen. Viele Grüße")
 MAX_GEMERKT = 4000
+VORLAGE_OHNE = "Text für die PS4 ohne „Direkt kaufen“:\n"
 # "Sicher bezahlen" geht auch ohne "Direkt kaufen": https://themen.kleinanzeigen.de/sicher-bezahlen/
-HINWEIS_OHNE = "ℹ️ Ohne Direkt kaufen: im Chat „Angebot machen“ (Sicher bezahlen)"
+HINWEIS_OHNE = "⚠️ OHNE „Direkt kaufen“: erst nach „Sicher bezahlen“ fragen, nicht überweisen"
 
 
 # ---- Dateien sicher lesen und schreiben ----------------------------------------
@@ -164,12 +165,16 @@ def ohne_direktkauf_ok(ad, log=print):
         if grund:
             log(f"Anzeige {ad.get('ad_id')}: ohne Direkt kaufen, {grund}")
             return False
-        ad["_ohne_direkt"] = True
-        ad["_hinweis"] = HINWEIS_OHNE + (" | Nur Abholung" if nur_abholung(A.text(html)) else "")
+        ohne_direkt_kennzeichnen(ad, A.text(html))
         return True
     except Exception as e:
         log(f"Vorpruefung fehlgeschlagen: {e}")
         return False
+
+
+def ohne_direkt_kennzeichnen(ad, text):
+    ad["_ohne_direkt"] = True
+    ad["_hinweis"] = HINWEIS_OHNE + ("\nNur Abholung: der Verkäufer muss erst Versand anbieten" if nur_abholung(text) else "")
 
 
 def nur_abholung(text):   # wie wii_altleads.nur_abholung
@@ -248,7 +253,7 @@ def eintrag_text(i, e, preis, vb):
     if e["gemeldet"]:
         zeilen.append("ℹ️ kam schon als Lead")
     if e["ohne_direkt"]:
-        zeilen.append("ℹ️ ohne Direkt kaufen")
+        zeilen.append(HINWEIS_OHNE if e["geraet"] == "PS4" else "ℹ️ ohne Sicher bezahlen")
     geraet = "Wii U" if e["was"].startswith("Wii U") else e["geraet"]
     return ("\n".join(zeilen + [e["url"]]),
             B.verkaeufer_text(z, geraet, e["ohne_direkt"] and geraet == "PS4"))
@@ -349,7 +354,9 @@ def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
     with _liste() as d:   # erst nach dem Senden loeschen: bei einem Fehler kommt alles morgen
         for nr in set(nummern) - set(offen):
             d.pop(nr, None)
-    B.in_gruppe(pakete(gruppe) + ([VORLAGE] if zeilen else []))
+    B.in_gruppe(pakete(gruppe) + ([VORLAGE] if zeilen else [])
+                 + ([VORLAGE_OHNE + B.sicher_text("___")] if any(
+                     daten[nr]["ohne_direkt"] and daten[nr]["geraet"] == "PS4" for nr, _, _ in zeilen) else []))
 
 
 # Neue Preise vom 29.12.: Fat und Slim zaehlen je 10 EUR mehr (Vermietung), Pro 22. Welche Konsole es war, steht
@@ -500,6 +507,11 @@ def _einmal_nachholen(nr, e, env, A, L, foto_check):
     titel = e["titel"] or A.text((re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S) or [None, ""])[1])
     ad = {"ad_id": nr, "title": titel, "ad_url": e["url"], "description": d.get("beschreibung") or "",
           "price": {"amount": preis, "negotiable": vb}, "images": d.get("bilder") or []}
+    if not e["direkt"]:
+        grund = vorpruefung(ad, d, A.WARN_WOERTER)
+        if grund:
+            return grund
+        ohne_direkt_kennzeichnen(ad, A.text(html))
 
     def analyse(ad, pl):
         try:

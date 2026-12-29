@@ -143,16 +143,21 @@ def verhandeln_nachricht(b, z, was, url, vb, genau_geprueft=False, hinweis=""):
     return "\n".join(zeilen + [url])
 
 
+def sicher_text(preis, geraet="PS4"):
+    """Fuer Inserate ohne "Direkt kaufen", Wortlaut von Bene freigegeben (29.12.).
+    Ablauf laut https://themen.kleinanzeigen.de/sicher-bezahlen/"""
+    return (f"Hallo, ich habe großes Interesse an deiner {geraet} und würde sie sofort nehmen. Ich zahle dir {preis} € "
+            "plus Versand, auch die Gebühren übernehme ich. Wäre „Sicher bezahlen“ über Kleinanzeigen für dich okay? "
+            "Das ist ganz einfach: Ich schicke dir hier im Chat ein Angebot, du nimmst es an und ich bezahle direkt. "
+            "Danach verschickst du das Paket, und sobald ich den Empfang bestätige, bekommst du dein Geld. So sind wir "
+            "beide abgesichert. Wenn das für dich passt, schicke ich dir das Angebot gleich. Viele Grüße, Bene")
+
+
 def verkaeufer_text(z, geraet="PS4", ohne_direkt=False):
-    zahlung = "Ich zahle direkt über „Sicher bezahlen“." if ohne_direkt else "Ich könnte direkt bezahlen."
+    if ohne_direkt:
+        return sicher_text(ganz(z["angebot"]), geraet)
     return (f"Hallo, ich interessiere mich für deine {geraet}. Würdest du sie mir für {ganz(z['angebot'])} € "
-            f"plus Versand verkaufen? {zahlung} Viele Grüße")
-
-
-def kauf_text(b, geraet="PS4"):
-    """Zum Angebotspreis, fuer Inserate ohne Direkt kaufen (sonst drueckt man dort einfach den Knopf)."""
-    return (f"Hallo, ich nehme deine {geraet} gerne für {euro(b['angebot'])} plus Versand. Können wir das über "
-            "„Sicher bezahlen“ machen? Dann bezahle ich sofort. Viele Grüße")
+            "plus Versand verkaufen? Ich könnte direkt bezahlen. Viele Grüße")
 
 
 # ---- Melden (gemeinsam fuer PS4 und Wii) --------------------------------------
@@ -183,7 +188,7 @@ def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="
     if b["stufe"] in ("TOP", "GRUEN"):
         laut(nachricht(b, was, url, hinweis))
         if ohne_direkt:
-            leise_texte = [kauf_text(b, geraet)]
+            leise_texte = [verkaeufer_text(b, geraet, True)]
     elif b["stufe"] == "GELB":
         text = nachricht(b, was, url, hinweis)
         z = vorschlag(b)
@@ -191,7 +196,7 @@ def melden(b, was, url, vb, genau_geprueft, laut, leise, geraet="PS4", hinweis="
             # Verkaeufer-Text als eigene Nachricht, damit man ihn am Handy leicht kopieren kann
             leise_texte = [f"{text}\n\n{biete_zeile(z)}\n{ek_zeile(z)}", verkaeufer_text(z, geraet, ohne_direkt)]
         else:
-            leise_texte = [text] + ([kauf_text(b, geraet)] if ohne_direkt else [])
+            leise_texte = [text] + ([verkaeufer_text(b, geraet, True)] if ohne_direkt else [])
     elif b["gewinn"] >= VERHANDELN_AB_GEWINN:
         stufe, z = "VERHANDELN", vorschlag(b)
         leise_texte = [verhandeln_nachricht(b, z, was, url, vb, genau_geprueft, hinweis),
@@ -279,7 +284,7 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
         preis = 0
     a = analyse(ad, dict(pricelist, margin_threshold=gelb_schwelle(preis)))
     if not a.get("gesamtwert") and str(a.get("begruendung")).startswith("Foto-Pruefung fehlgeschlagen"):
-        nachholen(nr, url, titel, "PS4", a["begruendung"])
+        nachholen(nr, url, titel, "PS4", a["begruendung"], not ad.get("_ohne_direkt"))
     if a.get("verdacht_defekt") or not a.get("gesamtwert"):
         log(f"Anzeige {nr}: kein Lead, {a.get('begruendung') or 'Wert 0'}")
         return None

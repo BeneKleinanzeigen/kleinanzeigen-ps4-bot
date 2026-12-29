@@ -51,11 +51,7 @@ class Basis(unittest.TestCase):
 
 
 class OhneDirektkauf(Basis):
-    def setUp(self):
-        super().setUp()
-        self.setze(K, "PS4_OHNE_DIREKTKAUF", True)
-
-    def test_ist_ausgeschaltet(self):
+    def test_schalter(self):
         self.setze(K, "PS4_OHNE_DIREKTKAUF", False)
         self.assertEqual(self.los(self.seite())[::2], (False, False))
 
@@ -68,6 +64,8 @@ class OhneDirektkauf(Basis):
     def test_altes_konto_kommt_dran(self):
         ok, ad, _ = self.los(self.seite())
         self.assertTrue(ok and ad["_ohne_direkt"] and "Sicher bezahlen" in ad["_hinweis"])
+        self.assertNotIn("Versand anbieten", ad["_hinweis"])
+        self.assertIn("Versand anbieten", self.los(self.seite(text="Nur Abholung"))[1]["_hinweis"])
 
     def test_aussortiert(self):
         neu = f"{datetime.now() - timedelta(days=60):%d.%m.%Y}"
@@ -90,7 +88,7 @@ class OhneDirektkauf(Basis):
             self.assertEqual(B.verarbeite(ad, {}, lambda *_: a, self.laut.append, self.leise.append,
                                           lambda *_: None), stufe)
             self.assertTrue(any(K.HINWEIS_OHNE in t for t in liste), stufe)
-            self.assertIn(f"für {min(preis, 76)} € plus Versand", self.leise[-1])
+            self.assertIn(f"Ich zahle dir {min(preis, 76)} € plus Versand, auch die Gebühren", self.leise[-1])
             self.assertEqual(self.gruppe[-1], self.leise[-1])
 
 
@@ -127,6 +125,13 @@ class Morgenliste(Basis):
         self.assertNotIn("<code>", self.gruppe[0])
         self.lauf()                               # kommt nur einmal
         self.assertEqual(len(self.laut), 1)
+
+    def test_liste_ohne_direkt_kaufen(self):
+        self.eintrag(ohne_direkt=True)
+        self.lauf(self.seite("100 €"))
+        self.assertIn("OHNE „Direkt kaufen“", self.laut[0])
+        self.assertIn("Ich zahle dir 70 € plus Versand", self.laut[0])
+        self.assertIn("Ich zahle dir ___ € plus Versand", self.gruppe[-1])
 
     def test_erst_nach_vier_tagen(self):
         self.eintrag(tage_her=3)
@@ -252,6 +257,16 @@ class Nachholen(Basis):
                                       "gesamtwert": 144, "begruendung": ""})
         self.assertEqual(self.lauf(gut, self.seite("70 €").replace("123", "123 1234")), {})
         self.assertEqual(len(self.laut), 3)
+
+    def test_ohne_direkt_kaufen_bleibt_gekennzeichnet(self):
+        gut = mock.Mock(return_value={"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10,
+                                      "gesamtwert": 154, "begruendung": ""})
+        K.nachholen_merken("123", "https://x/123", "PS4 Slim", "PS4", "x", False)
+        self.assertEqual(self.lauf(gut, self.seite("70 €")), {})
+        self.assertIn("OHNE „Direkt kaufen“", self.laut[0])
+        K.nachholen_merken("123", "https://x/123", "PS4 Slim", "PS4", "x", False)
+        self.lauf(gut, self.seite("70 €", seit=f"{datetime.now():%d.%m.%Y}"))
+        self.assertEqual(len(self.laut), 1)
 
     def test_wii(self):
         K.nachholen_merken("123", "https://x/123", "Nintendo Wii", "Wii", "Claude nicht erreichbar")
