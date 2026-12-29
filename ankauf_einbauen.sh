@@ -1,10 +1,10 @@
 #!/bin/bash
-# Baut ein: PS4 ohne "Direkt kaufen", Preis-Beobachter, sichere Merk-Datei, PS4-Spiele 4 EUR, Einkaufssumme im 22-Uhr-Bericht.
+# Baut ein: PS4 ohne "Direkt kaufen", Morgenliste, sichere Merk-Datei, PS4-Spiele 4 EUR, Einkaufssumme im 22-Uhr-Bericht.
 # Aufruf:         bash ankauf_einbauen.sh <Adresse des Commits auf raw.githubusercontent.com>
 # Rueckgaengig:   bash ankauf_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
 ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py pricelist.json"
-cron_ohne() { crontab -l 2>/dev/null | grep -v "ankauf.py beobachten"; }
+cron_ohne() { crontab -l 2>/dev/null | grep -vE "ankauf.py (beobachten|morgenliste)"; }
 
 if [ "$1" = "zurueck" ]; then
   for f in $ALTE; do [ -f "$f.vor_ankauf" ] || { echo "ABBRUCH: keine Sicherung von $f"; exit 1; }; done
@@ -52,7 +52,7 @@ PY
 for f in $ALTE; do [ -f "$f.vor_ankauf" ] || cp -p "$f" "$f.vor_ankauf"; done
 for f in ankauf.py $ALTE; do cp "$NEU/$f" "$f.neu" && mv "$f.neu" "$f"; done
 ( cron_ohne
-  echo "*/10 * * * * cd $PWD && flock -n /tmp/ankauf.lock python3 ankauf.py beobachten >> ankauf.log 2>&1"
+  echo "30 * * * * cd $PWD && flock -n /tmp/ankauf.lock python3 ankauf.py morgenliste >> ankauf.log 2>&1"
 ) | crontab -
 systemctl restart ps4bot-webhook
 sleep 2

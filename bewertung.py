@@ -223,12 +223,12 @@ def lead_merken(stufe, geraet, url, b):
 
 
 def vormerken(*args):
-    """Zu teures Inserat dem Preis-Beobachter (ankauf.py) geben. Wirft nie einen Fehler."""
+    """Inserat ohne klaren Lead fuer die Morgenliste (ankauf.py) speichern. Wirft nie einen Fehler."""
     try:
         import ankauf
         ankauf.merken(*args)
     except Exception as e:
-        print("Preis-Beobachter:", e)
+        print("Morgenliste:", e)
 
 
 # ---- Defekt / gesperrt im Text ----------------------------------------------
@@ -282,9 +282,9 @@ def verarbeite(ad, pricelist, analyse, laut, leise, log=print):
     stufe = melden(b, inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), url,
                    ist_vb(ad), genau, laut, leise, hinweis=ad.get("_hinweis") or "", gruppe=in_gruppe,
                    ohne_direkt=bool(ad.get("_ohne_direkt")))
-    if stufe in ("ROT", "VERHANDELN"):  # zu teuer: auf Preissenkung warten (ohne KI)
+    if stufe in ("ROT", "VERHANDELN", "GELB"):  # in 4 Tagen verhandeln (ohne KI)
         vormerken(nr, url, titel, "PS4", b, bool(ad.get("_ohne_direkt")),
-                  inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), genau, stufe == "VERHANDELN")
+                  inhalt(a["variante"], a["controller_anzahl"], a["spiele_anzahl"]), genau, stufe != "ROT")
     if stufe == "VERHANDELN":
         log(f"Anzeige {nr}: als Verhandlungs-Lead verschickt, Zielpreis {b['zielpreis']} EUR")
     return stufe

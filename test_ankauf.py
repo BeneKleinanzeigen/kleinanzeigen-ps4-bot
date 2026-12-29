@@ -35,7 +35,7 @@ class Basis(unittest.TestCase):
         o = tempfile.TemporaryDirectory()
         self.addCleanup(o.cleanup)
         self.ordner = o.name
-        for name, wert in (("BEOBACHTET", o.name + "/b.json"), ("PAUSE_DATEI", o.name + "/p")):
+        for name, wert in (("GEMERKT", o.name + "/b.json"), ("PAUSE_DATEI", o.name + "/p")):
             self.setze(K, name, wert)
         self.setze(K.time, "sleep", lambda s: None)
         self.setze(B, "in_gruppe", lambda t: self.gruppe.extend(t))
@@ -86,120 +86,97 @@ class OhneDirektkauf(Basis):
             self.assertEqual(self.gruppe[-1], self.leise[-1])
 
 
-class Beobachter(Basis):
+class Morgenliste(Basis):
     def setUp(self):
         super().setUp()
-        self.mittags()
+        self.uhr = datetime(2026, 12, 28, 7, 30, tzinfo=K.ZoneInfo("Europe/Berlin")).timestamp()
+        self.setze(K.time, "time", lambda: self.uhr)
+        self.setze(K, "telegram_html", lambda env, t: self.laut.append(t))
 
-    def eintrag(self, geraet="PS4", preis=130, vk=134, tage_her=1.5):
-        self.assertTrue(K.merken("123", "https://www.kleinanzeigen.de/123", "PS4 Slim", geraet, B.bewerte(vk, preis)))
-        with K._liste() as d:
-            d["123"]["seit"] = time.time() - tage_her * 86400
+    def eintrag(self, nr="123", preis=100, vk=112, tage_her=4, **kw):
+        ok = K.merken(nr, f"https://www.kleinanzeigen.de/{nr}", "PS4 <Slim>", "PS4", B.bewerte(vk, preis), **kw)
+        if ok:
+            with K._liste() as d:
+                d[nr]["seit"] = self.uhr - tage_her * 86400
+        return ok
 
-    def lauf(self, html, wert=134):
-        self.ki = 0
+    def lauf(self, *seiten):
+        with mock.patch.object(altleads, "hole_detail", side_effect=list(seiten)):
+            K.morgenliste()
+        return K.load_json(K.GEMERKT, {})
 
-        def analyse(*_):
-            self.ki += 1
-            return {"variante": "PS4 Slim", "controller_anzahl": 2, "spiele_anzahl": 10, "gesamtwert": wert,
-                    "begruendung": "[claude-a + claude-b]"}
+    def test_nur_ab_null_euro_gewinn(self):
+        self.assertTrue(self.eintrag(vk=112))    # EK 111,99
+        self.assertFalse(self.eintrag(vk=111))
 
-        def wii(*_):
-            self.ki += 1
-            return {"variante": "Wii", "wert": wert, "grund": None, "modell": "h + o"}, "3 Fotos"
-        import foto_check
-        with mock.patch.object(altleads, "hole_detail", return_value=html), \
-                mock.patch.object(altleads, "telegram", lambda env, t: self.laut.append(t)), \
-                mock.patch.object(L, "leise_senden", lambda env, t: self.leise.append(t)), \
-                mock.patch.object(L, "als_gemeldet_merken"), mock.patch.object(L.W, "referenz_bloecke", list), \
-                mock.patch.object(L.W, "pruefe", wii), mock.patch.object(foto_check, "webhook_analyse", analyse), \
-                mock.patch.dict(os.environ, ANTHROPIC_API_KEY="x"):
-            K.beobachten()
-        return K.load_json(K.BEOBACHTET, {})
+    def test_liste(self):
+        self.eintrag(was="PS4 Slim, 1 Controller")
+        self.assertEqual(self.lauf(self.seite("100 € VB")), {})
+        text = "\n".join(self.laut)
+        self.assertIn("1. PS4 Slim, 1 Controller\n100 € VB (0 € Gewinn)\n🤝 Biete 70 € = 32 € Gewinn", text)
+        self.assertIn("<code>Hallo, ich interessiere mich für deine PS4. Würdest du sie mir für 70 €", text)
+        self.assertEqual(self.gruppe[-1], K.VORLAGE)
+        self.assertNotIn("<code>", self.gruppe[0])
+        self.lauf()                               # kommt nur einmal
+        self.assertEqual(len(self.laut), 1)
 
-    def test_grenzpreis_ist_genau_die_meldegrenze(self):
-        for vk in range(60, 300):
-            g = K.grenzpreis(vk)
-            self.assertNotEqual(B.bewerte(vk, g - 0.01)["stufe"], "ROT")
-            self.assertEqual(B.bewerte(vk, g + 0.01)["stufe"], "ROT")
+    def test_erst_nach_vier_tagen(self):
+        self.eintrag(tage_her=3)
+        self.assertIn("123", self.lauf())
+        self.assertEqual(self.laut, [])
 
-    def test_viel_zu_teuer_wird_nicht_gemerkt(self):
-        self.assertFalse(K.merken("1", "u", "t", "PS4", B.bewerte(70, 150)))
+    def test_ganzer_tag_zaehlt(self):
+        self.eintrag(tage_her=3.4)                # 24.12. abends
+        self.assertEqual(self.lauf(self.seite("100 €")), {})
 
-    def test_noch_zu_teuer_ohne_ki(self):
-        self.eintrag()
-        d = self.lauf(self.seite("120 €"))
-        self.assertEqual((d["123"]["stufe"], self.ki, self.laut + self.leise), (1, 0, []))
-        self.assertEqual(self.lauf(self.seite("70 €"))["123"]["stufe"], 1)   # erst an Tag 3 wieder
-        self.assertEqual(self.ki, 0)
-
-    def test_gesenkt_wird_gemeldet(self):
-        self.eintrag()
-        self.assertEqual(self.lauf(self.seite("70 €")), {})
-        self.assertIn("📉 Preis gesenkt: 130 € → 70 €", self.laut[0])
-        self.assertTrue(self.laut[0].startswith("🟢 40 %"))
-
-    def mittags(self, stunde=12):
-        """Uhr anhalten: K.beobachten soll nicht von der echten Uhrzeit abhaengen."""
-        t = datetime(2026, 12, 28, stunde, tzinfo=K.ZoneInfo("Europe/Berlin")).timestamp()
-        self.setze(K.time, "time", lambda: t)
-
-    def test_nach_drei_tagen_verhandeln_ohne_ki(self):
-        self.eintrag(preis=120, tage_her=2.9)
-        self.lauf(self.seite("120 €"))
-        self.assertEqual(self.leise, [])
-        self.eintrag(preis=120, tage_her=3.1)
-        d = self.lauf(self.seite("120 € VB"))
-        self.assertEqual((self.ki, len(self.leise), self.laut, d["123"]["verhandelt"]), (0, 2, [], True))
-        self.assertTrue(self.leise[0].startswith(
-            "⏳ Seit 3 Tagen online, jetzt verhandeln\n🤝 BIETE 84 € |"), self.leise[0])
-        self.assertIn("Angebot 120 € VB | EK bei 84 €: 95,19 €", self.leise[0])
-        self.assertIn("für 84 € plus Versand", self.leise[1])
-        self.assertEqual(self.gruppe, self.leise)
-        self.eintrag(preis=120, tage_her=5.1)          # nur einmal vorschlagen
-        self.lauf(self.seite("120 €"))
-        self.assertEqual(len(self.leise), 2)
-
-    def test_verhandeln_nicht_nachts_nicht_reserviert_nicht_verkauft(self):
-        self.mittags(23)
-        self.eintrag(preis=120, tage_her=3.1)
-        self.assertEqual(self.lauf(self.seite("120 €"))["123"]["stufe"], 0)
-        self.mittags()
+    def test_verkauft_reserviert_und_teurer_fallen_raus(self):
         marke = '<span class="pvap-reserved-title badge{}">Reserviert</span>'
-        d = self.lauf(self.seite("120 €") + marke.format(""))
-        self.assertEqual((self.leise, d["123"]["verhandelt"]), ([], False))
-        self.eintrag(preis=120, tage_her=5.1)
-        self.assertEqual(self.lauf(None), {})
-        self.assertEqual(self.leise, [])
-        self.eintrag(preis=120, tage_her=5.1)
-        self.lauf(self.seite("120 €") + marke.format(" is-hidden"))
-        self.assertEqual(len(self.leise), 2)
+        for nr in ("1231", "1232", "1233", "1234"):
+            self.eintrag(nr)
+        s = self.seite("100 €").replace("123 ", "1231 1232 1233 1234 ")
+        self.assertEqual(self.lauf(None, s + marke.format(""), s.replace("100 €", "130 €"),
+                                   s + marke.format(" is-hidden")), {})
+        self.assertIn("1 Inserate", self.laut[0])
+        self.assertIn("2 sind inzwischen", self.laut[0])
+        self.assertIn("/1234", self.laut[0])
 
-    def test_gebot_ist_immer_20_bis_30_prozent_tiefer_und_ein_lead(self):
+    def test_gesenkter_preis(self):
+        self.eintrag()
+        self.lauf(self.seite("80 €"))
+        self.assertIn("📉 100 € → 80 €", self.laut[0])
+
+    def test_gesperrt_kommt_morgen(self):
+        self.eintrag("1231"), self.eintrag("1232")
+        s = self.seite("100 €").replace("123 ", "1231 1232 ")
+        self.assertEqual(list(self.lauf(s, altleads.Geblockt(403))), ["1232"])
+        self.assertIn("1 konnte ich nicht prüfen", self.laut[0])
+
+    def test_alles_weg_ist_verdaechtig(self):
+        for i in range(5):
+            self.eintrag(f"123{i}")
+        self.assertEqual(len(self.lauf(*[None] * 5)), 5)
+
+    def test_sendefehler_loescht_nichts(self):
+        self.eintrag()
+
+        def kaputt(env, t):
+            raise RuntimeError("Telegram 500")
+        self.setze(K, "telegram_html", kaputt)
+        with self.assertRaises(RuntimeError):
+            self.lauf(self.seite("100 €"))
+        self.assertIn("123", K.load_json(K.GEMERKT, {}))
+
+    def test_gebot_20_bis_30_prozent_tiefer(self):
         for vk in range(60, 300):
-            for preis in range(40, 300):
-                z = K.gebot({"vk": vk}, preis)
-                if z:
+            for preis in range(40, 250):
+                if B.bewerte(vk, preis)["gewinn"] >= 0:
+                    z = K.gebot(vk, preis)
                     self.assertTrue(preis * 0.7 <= z["angebot"] <= preis * 0.8, (vk, preis))
-                    self.assertGreaterEqual(z["gewinn"], 15)
+                    self.assertGreater(z["gewinn"], 7)
 
-    def test_wii_gesenkt(self):
-        self.eintrag("Wii")
-        self.assertEqual(self.lauf(self.seite("70 € VB")), {})
-        self.assertIn("📉 Preis gesenkt", self.laut[0])
-
-    def test_genaue_pruefung_ergibt_weniger(self):
-        self.eintrag()
-        d = self.lauf(self.seite("95 €"), wert=100)
-        self.assertEqual((self.ki, self.laut, d["123"]["preis"], d["123"]["stufe"]), (1, [], 95, 1))
-
-    def test_verkauft_oder_abgelaufen_verschwindet(self):
-        self.eintrag()
-        self.assertEqual(self.lauf(None), {})
-        self.eintrag(tage_her=40)
-        self.assertEqual(self.lauf(self.seite("120 €"))["123"]["stufe"], len(K.TAGE))
-        self.assertEqual(self.lauf(self.seite("70 €")), {})
-        self.assertEqual(self.ki, 0)
+    def test_lange_liste_wird_geteilt(self):
+        p = K.pakete(["x" * 1000] * 10)
+        self.assertEqual((len(p), max(map(len, p)) <= 3500), (4, True))
 
 
 class MerkDatei(Basis):

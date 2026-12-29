@@ -127,10 +127,10 @@ def pruefe_inserat(a, env, jetzt):
     a["genau"] = " + " in str(e.get("modell"))     # Haiku UND Opus haben geprueft
     text_ = (f"{b['stufe']} (VK {a['wert']:g}, EK {b['ek']:.2f}, Gewinn {b['gewinn']:.2f}, "
              f"Marge {b['marge'] * 100:.1f} %{', VB' if a['vb'] else ''})")
-    if b["stufe"] == "ROT":                        # zu teuer: auf Preissenkung warten (ohne KI)
+    if b["stufe"] in ("ROT", "GELB"):              # in 4 Tagen verhandeln (ohne KI)
         B.vormerken(a["id"], a["url"], a["titel"], "Wii", b, not a.get("direkt"),
                     W.inhalt_text(a).replace(" | ", ", "), a["genau"],
-                    a["vb"] and a["genau"] and B.lohnt_verhandeln(b, True))
+                    b["stufe"] == "GELB" or (a["genau"] and B.lohnt_verhandeln(b, a["vb"])))
     # Verhandeln nur mit genauer Foto-Pruefung: die Vorpruefung allein ist bei der Wii zu ungenau
     return b["stufe"] != "ROT" or (a["genau"] and B.lohnt_verhandeln(b, a["vb"])), text_, a
 
@@ -146,7 +146,7 @@ def geraet(a):
 
 
 def hinweis(a):
-    teile = [a["gesenkt"]] if a.get("gesenkt") else []
+    teile = []
     if a.get("abholung"):
         teile.append("Nur Abholung")
     if not a.get("direkt"):
