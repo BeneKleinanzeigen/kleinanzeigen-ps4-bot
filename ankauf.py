@@ -33,6 +33,8 @@ import bewertung as B
 HERE = os.path.dirname(os.path.abspath(__file__))
 NACHHOLEN = os.path.join(HERE, "nachholen.json")
 WARNUNG_DATEI = os.path.join(HERE, "guthaben_warnung")
+NEUE_PREISE_FERTIG = os.path.join(HERE, "neue_preise_fertig")
+NEUE_LEADS = os.path.join(HERE, "neue_leads.json")
 AUS_LOG_FERTIG = os.path.join(HERE, "aus_log_fertig")
 NACHHOLEN_STUNDEN = 48
 GEMERKT = os.path.join(HERE, "morgenliste.json")
@@ -273,12 +275,24 @@ def telegram_html(env, text_):
         raise RuntimeError(f"Telegram {r.status_code}: {r.text[:200]}")
 
 
+def seite_laden(A, nr, e):
+    """Laedt das Inserat. Ist aus dem Protokoll nur die Nummer bekannt, wird der richtige Link nachgetragen."""
+    html = A.hole_detail(e["url"])
+    if e["url"].endswith(f"/{nr}"):
+        if not html:
+            html = A.hole_detail(f"{A.BASE}/s-anzeige/{e['geraet'].lower()}/{nr}-279-1")
+        m = re.search(r'<link[^>]*rel="canonical"[^>]*href="(https://www\.kleinanzeigen\.de/s-anzeige/[^"]+)"', html or "")
+        if m and nr in m[1]:
+            e["url"] = m[1]
+    return html
+
+
 def pruefe_online(daten, nummern, A):
     """-> (online: [(nr, preis, vb)], weg: [nr], offen: [nr]). Laedt nur die Seiten, keine KI."""
     online, weg = [], []
     for i, nr in enumerate(nummern):
         try:
-            html = A.hole_detail(daten[nr]["url"])
+            html = seite_laden(A, nr, daten[nr])
         except A.Geblockt as f:
             pause_setzen(f)
             print(f"Kleinanzeigen hat abgelehnt (Code {f}), {len(nummern) - i} Inserate bleiben fuer morgen")
@@ -303,16 +317,21 @@ def morgenliste(probe=False):
     if not nummern:
         print(f"{berlin():%d.%m. %H:%M} Morgenliste: nichts zu pruefen")
         return
+    liste_schicken(daten, nummern, A, f"☀️ Morgenliste: {{}} Inserate von vor {LISTE_TAGE} Tagen, noch online",
+                   "die kommen morgen", LISTE_UHR, probe)
+
+
+def liste_schicken(daten, nummern, A, titel, offen_text, uhr=None, probe=False):
     online, weg, offen = pruefe_online(daten, nummern, A)
-    print(f"{berlin():%d.%m. %H:%M} Morgenliste: {len(online)} online, {len(weg)} weg, {len(offen)} nicht geprueft")
+    print(f"{berlin():%d.%m. %H:%M} Liste: {len(online)} online, {len(weg)} weg, {len(offen)} nicht geprueft")
     zeilen = [(nr, preis, vb) for nr, preis, vb in online
               if B.bewerte(daten[nr]["vk"], preis)["gewinn"] >= LISTE_MIN_GEWINN]   # Preis kann gestiegen sein
     zeilen.sort(key=lambda x: -gebot(daten[x[0]]["vk"], x[1])["gewinn"])
-    kopf = f"☀️ Morgenliste: {len(zeilen)} Inserate von vor {LISTE_TAGE} Tagen, noch online"
+    kopf = titel.format(len(zeilen))
     if weg:
         kopf += f"\n{len(weg)} sind inzwischen verkauft, reserviert oder gelöscht"
     if offen:
-        kopf += f"\n⚠️ {len(offen)} konnte ich nicht prüfen, die kommen morgen"
+        kopf += f"\n⚠️ {len(offen)} konnte ich nicht prüfen, {offen_text}"
     tele, gruppe = [html_.escape(kopf)], [kopf]
     for i, (nr, preis, vb) in enumerate(zeilen, 1):
         block, text_ = eintrag_text(i, daten[nr], preis, vb)
@@ -321,9 +340,8 @@ def morgenliste(probe=False):
     if probe:
         print("\n\n".join(pakete(tele)))
         return
-    warten = (berlin().replace(hour=LISTE_UHR, minute=0, second=0, microsecond=0) - berlin()).total_seconds()
-    if warten > 0:
-        time.sleep(warten)
+    if uhr:
+        time.sleep(max(0, (berlin().replace(hour=uhr, minute=0, second=0, microsecond=0) - berlin()).total_seconds()))
     env = A.lade_env()
     for t in pakete(tele):
         telegram_html(env, t)
@@ -331,6 +349,62 @@ def morgenliste(probe=False):
         for nr in set(nummern) - set(offen):
             d.pop(nr, None)
     B.in_gruppe(pakete(gruppe) + ([VORLAGE] if zeilen else []))
+
+
+# Neue Preise vom 29.12.: Fat und Slim zaehlen je 10 EUR mehr (Vermietung), Pro 22. Welche Konsole es war, steht
+# nicht im Protokoll, darum ueberall vorsichtig + 10. Spiele (4 statt 3 EUR) sind nicht eingerechnet.
+def neue_preise(tage=5, plus=10):
+    """Einmalig beim Einbau: PS4 der letzten Tage neu durchrechnen, ohne KI. Alles ab 0 EUR kommt in die Morgenliste."""
+    if os.path.exists(NEUE_PREISE_FERTIG):
+        return
+    import altleads as A
+    jetzt, funde, gemeldet = berlin(), {}, set()
+    for zeile in _ende(os.path.join(HERE, "log.txt")):
+        m = re.search(r"Anzeige (\d+): Angebot ([\d.]+) EUR, VK ([\d.]+) EUR,.*-> ROT\b[ |]*([^\[]*)", zeile)
+        if not m:
+            m = re.search(r"Anzeige (\d+): als Verhandlungs-Lead", zeile)
+            if m:
+                gemeldet.add(m[1])
+            continue
+        try:
+            t = datetime.strptime(f"{jetzt.year} {zeile[:15]}", "%Y %d.%m. %H:%M:%S").replace(tzinfo=jetzt.tzinfo)
+        except ValueError:
+            continue
+        if t > jetzt + timedelta(days=1):
+            t = t.replace(year=t.year - 1)
+        b = B.bewerte(float(m[3]) + plus, float(m[2]))
+        if jetzt - t <= timedelta(days=tage) and b["angebot"] > 0 and b["gewinn"] >= LISTE_MIN_GEWINN:
+            funde[m[1]] = (b, t.timestamp(), m[4].strip()[:90])
+    leads = []
+    with _liste() as d:
+        for nr, e in d.items():
+            if e["geraet"] == "PS4" and nr not in funde:   # seit dem Einbau heute gespeichert, noch alte Preise
+                e["vk"] += plus
+        for nr, (b, t, was) in funde.items():
+            alt = d.get(nr, {})
+            d[nr] = {"url": alt.get("url") or f"{A.BASE}/s-anzeige/{nr}", "titel": alt.get("titel") or "PS4",
+                     "geraet": "PS4", "preis": float(b["angebot"]), "vk": float(b["vk"]), "was": alt.get("was") or was,
+                     "seit": t, "ohne_direkt": False, "genau": False, "gemeldet": nr in gemeldet}
+            if b["stufe"] != "ROT" and nr not in gemeldet:
+                leads.append(nr)
+    _schreibe(NEUE_LEADS, leads)
+    with open(NEUE_PREISE_FERTIG, "w") as f:
+        f.write(str(len(funde)))
+    print(f"Neue Preise: {len(funde)} PS4 der letzten {tage} Tage liegen jetzt bei 0 EUR Gewinn oder besser und kommen "
+          f"4 Tage nach dem Einstellen in die Morgenliste.\n{len(leads)} davon waeren jetzt ein Lead. Ich pruefe, ob sie "
+          "noch online sind, und schicke sie in etwa 10 bis 20 Minuten als Liste.")
+
+
+def neue_leads():
+    """Die Leads aus neue_preise() sofort als eigene Liste schicken. Danach stehen sie nicht mehr in der Morgenliste."""
+    import altleads as A
+    daten = load_json(GEMERKT, {})
+    nummern = [nr for nr in load_json(NEUE_LEADS, []) if nr in daten]
+    if not nummern:
+        return
+    _schreibe(NEUE_LEADS, [])
+    liste_schicken(daten, nummern, A, "🆕 {} PS4 der letzten Tage sind mit den neuen Preisen ein Lead",
+                   "die kommen in der Morgenliste")
 
 
 # ---- 3) Ausgefallene Foto-Pruefungen nachholen -----------------------------------------
@@ -398,9 +472,7 @@ def nachholen():
 
 
 def _einmal_nachholen(nr, e, env, A, L, foto_check):
-    html = A.hole_detail(e["url"])
-    if not html and e["url"].endswith(f"/{nr}"):   # aus dem Protokoll: nur die Nummer ist bekannt
-        html = A.hole_detail(f"{A.BASE}/s-anzeige/{e['geraet'].lower()}/{nr}-279-1")
+    html = seite_laden(A, nr, e)
     time.sleep(2)
     preis, vb = lies_preis(html, A) if html and nr in html else (None, False)
     if not preis or reserviert(html):
@@ -544,6 +616,10 @@ if __name__ == "__main__":
         nachholen()
     elif sys.argv[1:] == ["nachholen_aus_log"]:
         nachholen_aus_log()
+    elif sys.argv[1:] == ["neue_preise"]:
+        neue_preise()
+    elif sys.argv[1:] == ["neue_leads"]:
+        neue_leads()
     elif sys.argv[1:] == ["probe"]:
         morgenliste(probe=True)
     elif sys.argv[1:] == ["zahlen"]:

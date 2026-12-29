@@ -3,7 +3,7 @@
 # Aufruf:         bash ankauf_einbauen.sh <Adresse des Commits auf raw.githubusercontent.com>
 # Rueckgaengig:   bash ankauf_einbauen.sh zurueck
 cd "${PS4BOT_ORDNER:-/root/ps4bot}" || exit 1
-ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py pricelist.json"
+ALTE="webhook_server.py bewertung.py wii_live.py ki_kosten.py pricelist.json altleads.py"
 cron_ohne() { crontab -l 2>/dev/null | grep -vE "ankauf.py (beobachten|morgenliste|nachholen)"; }
 
 if [ "$1" = "zurueck" ]; then
@@ -16,7 +16,7 @@ if [ "$1" = "zurueck" ]; then
 fi
 
 abbruch() { echo "ABBRUCH, es wurde NICHTS geaendert: $1"; echo "Bitte diese Ausgabe an Claude schicken."; exit 1; }
-for f in $ALTE altleads.py foto_check.py wii_altleads.py; do [ -f "$f" ] || abbruch "$f fehlt"; done
+for f in $ALTE foto_check.py wii_altleads.py; do [ -f "$f" ] || abbruch "$f fehlt"; done
 grep -q lead_merken bewertung.py || abbruch "bewertung.py ist nicht der erwartete Stand"
 
 NEU=$(mktemp -d)
@@ -26,14 +26,17 @@ for f in ankauf.py bewertung.py wii_live.py ki_kosten.py patch_ankauf.py; do
 done
 cp webhook_server.py "$NEU/webhook_server.py"
 python3 "$NEU/patch_ankauf.py" "$NEU/webhook_server.py" || abbruch "der Live-Bot sieht anders aus als erwartet"
-python3 - pricelist.json "$NEU/pricelist.json" <<'PY' || abbruch "die Preisliste konnte nicht gelesen werden"
+python3 - pricelist.json "$NEU" <<'PY' || abbruch "die Preisliste konnte nicht gelesen werden"
 import json
 import sys
 preise = json.load(open(sys.argv[1], encoding="utf-8"))
-preise["game_flat_price"] = 4   # Bene, 28.12.2026
-with open(sys.argv[2], "w", encoding="utf-8") as f:
+sys.path.insert(0, sys.argv[2])
+import bewertung
+preise.update(bewertung.PREISE)   # Bene, 29.12.2026
+with open(sys.argv[2] + "/pricelist.json", "w", encoding="utf-8") as f:
     f.write(json.dumps(preise, ensure_ascii=False, indent=2) + "\n")
 PY
+sed '/^KONSOLENWERT = /s/"PS4 Pro": 110/"PS4 Pro": 112/' altleads.py > "$NEU/altleads.py"   # Fat 70 und Slim 80 stehen dort schon
 # Passen die neuen Dateien zu den uebrigen auf dem Server? (keine KI, keine Nachrichten)
 PYTHONDONTWRITEBYTECODE=1 python3 - "$NEU" "$PWD" <<'PY' || abbruch "die Dateien passen nicht zusammen"
 import sys
@@ -65,7 +68,9 @@ if [ "$STATUS" != "active" ]; then
   bash "$0" zurueck
   exit 1
 fi
-echo "OK: Alles eingebaut. PS4-Spiele zaehlen jetzt $(python3 -c 'import json; print(json.load(open("pricelist.json"))["game_flat_price"])') EUR."
+echo "OK: Alles eingebaut. $(python3 -c 'import json; p = json.load(open("pricelist.json")); print("Preise:", *(f"{k} {v}," for k, v in p["console"].items()), "Controller", *p["controller"].values(), "Spiel", p["game_flat_price"])')"
 python3 ankauf.py nachholen_aus_log
+python3 ankauf.py neue_preise
+nohup python3 ankauf.py neue_leads >> ankauf.log 2>&1 &
 echo
 python3 ankauf.py zahlen

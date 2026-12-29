@@ -26,7 +26,8 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 # ---- Einstellungen ----------------------------------------------------------
 PREISE = {
-    "console": {"PS4": 60, "PS4 Slim": 70, "PS4 Pro": 90},
+    # Bene, 29.12.: Fat 60 und Slim 70, jeweils + 10 fuer die Vermietung. Pro 112 ohne Vermietung.
+    "console": {"PS4": 70, "PS4 Slim": 80, "PS4 Pro": 112},
     "controller": {"schwarz": 17, "farbig": 25},
     "game_flat_price": 4,
 }

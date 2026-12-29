@@ -102,7 +102,7 @@ class Morgenliste(Basis):
         self.setze(K, "telegram_html", lambda env, t: self.laut.append(t))
 
     def eintrag(self, nr="123", preis=100, vk=112, tage_her=4, **kw):
-        ok = K.merken(nr, f"https://www.kleinanzeigen.de/{nr}", "PS4 <Slim>", "PS4", B.bewerte(vk, preis), **kw)
+        ok = K.merken(nr, f"https://www.kleinanzeigen.de/{nr}-279", "PS4 <Slim>", "PS4", B.bewerte(vk, preis), **kw)
         if ok:
             with K._liste() as d:
                 d[nr]["seit"] = self.uhr - tage_her * 86400
@@ -181,6 +181,31 @@ class Morgenliste(Basis):
                     z = K.gebot(vk, preis)
                     self.assertTrue(preis * 0.7 <= z["angebot"] <= preis * 0.8, (vk, preis))
                     self.assertGreater(z["gewinn"], 7)
+
+    def test_neue_preise(self):
+        self.setze(K, "HERE", self.ordner)
+        self.setze(K, "NEUE_PREISE_FERTIG", self.ordner + "/f")
+        self.setze(K, "NEUE_LEADS", self.ordner + "/l")
+        self.eintrag("7", vk=112, tage_her=0)                       # heute mit alten Preisen gespeichert
+        z = "{} 10:00:00 Anzeige {}: Angebot {} EUR, VK {} EUR, EK 1 EUR, Gewinn 1 EUR, Marge 1 % -> {} | PS4 FAT [h]\n"
+        with open(self.ordner + "/log.txt", "w") as f:
+            f.write(z.format("25.12.", 1, 100, 134, "GELB") + z.format("24.12.", 2, 100, 125, "ROT")
+                    + z.format("22.12.", 3, 100, 125, "ROT") + z.format("27.12.", 4, 100, 103, "ROT")
+                    + z.format("27.12.", 5, 100, 101, "ROT") + z.format("27.12.", 6, 100, 125, "ROT")
+                    + "27.12. 10:00:01 Anzeige 6: als Verhandlungs-Lead verschickt, Gebot 75 EUR\n")
+        K.neue_preise()
+        K.neue_preise()                                             # nur einmal
+        d = K.load_json(K.GEMERKT, {})
+        self.assertEqual({nr: e["vk"] for nr, e in d.items()}, {"7": 122, "2": 135, "4": 113, "6": 135})
+        self.assertEqual((d["2"]["was"], d["6"]["gemeldet"], K.berlin(d["2"]["seit"]).day), ("PS4 FAT", True, 24))
+        echt = '<link rel="canonical" href="https://www.kleinanzeigen.de/s-anzeige/ps4/2-279-1"/>'
+        with mock.patch.object(altleads, "hole_detail", side_effect=[None, self.seite("100 €") + echt]):
+            K.neue_leads()
+        self.assertIn("🆕 1 PS4", self.laut[0])
+        self.assertIn("/s-anzeige/ps4/2-279-1", self.laut[0])
+        self.assertEqual(set(K.load_json(K.GEMERKT, {})), {"7", "4", "6"})
+        K.neue_leads()
+        self.assertEqual(len(self.laut), 1)
 
     def test_lange_liste_wird_geteilt(self):
         p = K.pakete(["x" * 1000] * 10)

@@ -1,11 +1,11 @@
 {
   "console": {
-    "PS4": 60,
-    "PS4 Slim": 70,
-    "PS4 Pro": 90
+    "PS4": 70,
+    "PS4 Slim": 80,
+    "PS4 Pro": 112
   },
   "controller": {
-    "schwarz": 19,
+    "schwarz": 17,
     "farbig": 25
   },
   "game_flat_price": 4,
