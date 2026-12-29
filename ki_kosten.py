@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATEI = os.path.join(HERE, "ki_kosten.jsonl")
 LEADS = os.path.join(HERE, "leads_gemeldet.jsonl")   # schreibt bewertung.py bei jeder Meldung
+MORGENLISTE = os.path.join(HERE, "morgenliste.json")    # schreibt ankauf.py
 
 # US-Dollar pro 1 Million Tokens (Eingabe, Ausgabe), Anthropic-Listenpreise Stand Nov 2026
 PREISE = {
@@ -176,6 +177,26 @@ def lead_zeilen(ab, kosten_usd):
     return aus
 
 
+def morgenliste_zeilen(ab, jetzt):
+    """Seit ab fuer die 4-Tage-Liste gespeicherte Inserate, dazu wie viele morgen um 8 Uhr dran sind."""
+    try:
+        with open(MORGENLISTE, encoding="utf-8") as f:
+            alle = list(json.load(f).values())
+    except (OSError, ValueError):
+        alle = []
+    neu = [e for e in alle if e.get("seit", 0) >= ab]
+    aus = [f"Neu für die 4-Tage-Liste: {len(neu)}"]
+    if neu:
+        aus[0] += " (" + ", ".join(f"{g} {sum(e.get('geraet') == g for e in neu)}" for g in ("PS4", "Wii")) + ")"
+    schon = sum(bool(e.get("gemeldet")) for e in neu)
+    if schon:
+        aus.append(f"Davon kamen {schon} auch schon als Lead (🟡/🤝)")
+    grenze = jetzt.date() + timedelta(days=1 - 4)
+    dran = sum(datetime.fromtimestamp(e.get("seit", 0), jetzt.tzinfo).date() <= grenze for e in alle)
+    aus.append(f"Morgen um 8 Uhr sind {dran} dran, verkaufte lasse ich vorher weg")
+    return aus
+
+
 def bericht():
     jetzt = berlin_jetzt()
     ts = time.time()
@@ -210,6 +231,7 @@ def bericht():
             zeilen.append(f"• {name}: {eur(d['usd'])} ({d['n']} Anfragen; {mod})")
 
     zeilen += ["", *lead_zeilen(start_24h, summe)]
+    zeilen += ["", *morgenliste_zeilen(start_24h, jetzt)]
 
     # letzte 7 Tage (Abend 22 Uhr bis Abend 22 Uhr)
     zeilen.append("")
