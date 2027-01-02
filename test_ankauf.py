@@ -92,7 +92,7 @@ class OhneDirektkauf(Basis):
             self.assertEqual(B.verarbeite(ad, {}, lambda *_: a, self.laut.append, self.leise.append,
                                           lambda *_: None), stufe)
             self.assertTrue(any(K.HINWEIS_OHNE in t for t in liste), stufe)
-            self.assertIn(f"Ich zahle dir {min(preis, 88)} € plus Versand, auch die Gebühren", self.leise[-1])
+            self.assertIn(f"gern für {min(preis, 88)} € nehmen, Versand und Gebühren zahle ich", self.leise[-1])
             self.assertEqual(self.gruppe[-1], self.leise[-1])
 
 
@@ -134,7 +134,7 @@ class Morgenliste(Basis):
         self.assertEqual(self.lauf(self.seite("100 € VB")), {})
         text = "\n".join(self.laut)
         self.assertIn("1. PS4 Slim, 1 Controller\n100 € VB (0 € Gewinn)\n🤝 Biete 70 € = 32 € Gewinn", text)
-        self.assertIn("<code>Hallo, ich interessiere mich für deine PS4. Würdest du sie mir für 70 €", text)
+        self.assertIn("<code>Hi, ist die PS4 noch da? Würdest du sie mir für 70 €", text)
         self.assertEqual(self.gruppe[-1], K.VORLAGE)
         self.assertNotIn("<code>", self.gruppe[0])
         self.lauf()                               # kommt nur einmal
@@ -144,8 +144,8 @@ class Morgenliste(Basis):
         self.eintrag(ohne_direkt=True)
         self.lauf(self.seite("100 €"))
         self.assertIn("OHNE „Direkt kaufen“", self.laut[0])
-        self.assertIn("Ich zahle dir 70 € plus Versand", self.laut[0])
-        self.assertIn("Ich zahle dir ___ € plus Versand", self.gruppe[-1])
+        self.assertIn("gern für 70 € nehmen", self.laut[0])
+        self.assertIn("gern für ___ € nehmen", self.gruppe[-1])
 
     def test_erst_nach_vier_tagen(self):
         self.eintrag(tage_her=3)
@@ -275,7 +275,7 @@ class Morgenliste(Basis):
         self.assertLessEqual(K.sichtbar(self.laut[0]), 4096)
         self.assertEqual(self.laut[0].count("<a href="), 32)
         self.assertIn("für ___ € plus Versand", self.laut[0])
-        self.assertIn("Ich zahle dir ___ €", self.laut[0])
+        self.assertIn("gern für ___ € nehmen", self.laut[0])
         self.assertEqual(len(self.gruppe), 3)               # eine Liste, zwei Texte zum Kopieren
         self.assertEqual(self.gruppe[0].count("https://"), 32)
 

@@ -130,20 +130,18 @@ def ek_zeile(z):
 
 
 def sicher_text(preis, geraet="PS4"):
-    """Fuer Inserate ohne "Direkt kaufen", Wortlaut von Bene freigegeben (29.12.).
+    """Fuer Inserate ohne "Direkt kaufen", Inhalt von Bene freigegeben (29.12.), auf Wunsch gekuerzt (2.1.).
     Ablauf laut https://themen.kleinanzeigen.de/sicher-bezahlen/"""
-    return (f"Hallo, ich habe großes Interesse an deiner {geraet} und würde sie sofort nehmen. Ich zahle dir {preis} € "
-            "plus Versand, auch die Gebühren übernehme ich. Wäre „Sicher bezahlen“ über Kleinanzeigen für dich okay? "
-            "Das ist ganz einfach: Ich schicke dir hier im Chat ein Angebot, du nimmst es an und ich bezahle direkt. "
-            "Danach verschickst du das Paket, und sobald ich den Empfang bestätige, bekommst du dein Geld. So sind wir "
-            "beide abgesichert. Wenn das für dich passt, schicke ich dir das Angebot gleich. Viele Grüße, Bene")
+    return (f"Hi, ist die {geraet} noch da? Ich würde sie gern für {preis} € nehmen, Versand und Gebühren zahle ich. "
+            "Wäre „Sicher bezahlen“ okay für dich? Ich schicke dir hier im Chat ein Angebot, du nimmst es an und ich "
+            "bezahle direkt. Sobald ich den Empfang bestätige, bekommst du dein Geld. LG Bene")
 
 
 def verkaeufer_text(z, geraet="PS4", ohne_direkt=False):
     if ohne_direkt:
         return sicher_text(ganz(z["angebot"]), geraet)
-    return (f"Hallo, ich interessiere mich für deine {geraet}. Würdest du sie mir für {ganz(z['angebot'])} € "
-            "plus Versand verkaufen? Ich könnte direkt bezahlen. Viele Grüße")
+    return (f"Hi, ist die {geraet} noch da? Würdest du sie mir für {ganz(z['angebot'])} € plus Versand geben? "
+            "Dann nehme ich sie direkt. LG Bene")
 
 
 # ---- Melden (gemeinsam fuer PS4 und Wii) --------------------------------------

@@ -51,7 +51,7 @@ class WiiLive(unittest.TestCase):
             self.assertEqual(self.los(68), "GELB")
             self.assertTrue(gemerkt.call_args.args[-1])   # kam schon als Lead
         self.assertEqual(len(self.leise), 2)
-        self.assertIn("deine Wii", self.leise[1])
+        self.assertIn("die Wii noch da", self.leise[1])
 
     def test_kontoalter(self):
         def seit(tage):

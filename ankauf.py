@@ -53,8 +53,7 @@ LISTE_TAGE = 4
 LISTE_UHR = 8               # deutsche Zeit, geprueft wird ab 7:30
 MAX_LISTE = 200
 NACHLASS_MIN, NACHLASS_MAX = 0.20, 0.30
-VORLAGE = ("Hallo, ich interessiere mich für deine Konsole. Würdest du sie mir für ___ € plus Versand verkaufen? "
-           "Ich könnte direkt bezahlen. Viele Grüße")
+VORLAGE = "Hi, ist die Konsole noch da? Würdest du sie mir für ___ € plus Versand geben? Dann nehme ich sie direkt. LG Bene"
 MAX_GEMERKT = 4000
 VORLAGE_OHNE = "⚠️ = PS4 ohne „Direkt kaufen“: nicht überweisen, erst nach „Sicher bezahlen“ fragen:"
 # "Sicher bezahlen" geht auch ohne "Direkt kaufen": https://themen.kleinanzeigen.de/sicher-bezahlen/
