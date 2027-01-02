@@ -29,17 +29,19 @@ class Rechnen(unittest.TestCase):
         self.assertIn("⚠️ Betrug/Defekt prüfen", B.nachricht(B.bewerte(138, 20), "PS4", ""))
 
     def test_grenzen(self):
-        # VK 100: EK 55 / 65 / 80 sind genau 45 / 35 / 20 % Marge
-        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (80, "GELB", "ROT")):
+        # VK 100: EK 55 / 65 / 85 sind genau 45 / 35 / 15 % Marge
+        for ek, genau, knapp in ((55, "TOP", "GRUEN"), (65, "GRUEN", "GELB"), (85, "GELB", "ROT")):
             preis = (D(ek) - B.VERSAND) / B.GEBUEHR
             self.assertEqual(B.bewerte(100, preis - D("0.001"))["stufe"], genau)
             self.assertEqual(B.bewerte(100, preis + D("0.001"))["stufe"], knapp)
 
-    def test_nie_unter_20_euro_gewinn_oder_20_prozent(self):
+    def test_nie_unter_15_euro_gewinn_oder_15_prozent(self):
         for preis in range(0, 200):
             for vk in range(60, 300):
                 b = B.bewerte(vk, preis)
-                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 20 and b["gewinn"] * 5 >= vk)
+                self.assertEqual(b["stufe"] != "ROT", b["gewinn"] >= 15 and b["gewinn"] * 100 >= vk * 15)
+                if b["stufe"] in ("TOP", "GRUEN"):
+                    self.assertGreaterEqual(b["gewinn"], 20)
 
     def test_zielpreis_ist_hoechster_gruener_preis(self):
         for vk in range(30, 400):
@@ -74,6 +76,9 @@ class Ablauf(unittest.TestCase):
         ersatz = mock.patch.object(B, "in_gruppe", self.gruppe.extend)
         ersatz.start()
         self.addCleanup(ersatz.stop)
+        ohne_datei = mock.patch.object(B, "vormerken")
+        ohne_datei.start()
+        self.addCleanup(ohne_datei.stop)
 
     def los(self, preis, wert=134, vb=False, **ad):
         def analyse(ad, pl):
@@ -85,27 +90,26 @@ class Ablauf(unittest.TestCase):
 
     def test_wege(self):
         self.assertEqual([self.los(p) for p in (50, 70, 95, 120)], ["TOP", "GRUEN", "GELB", "ROT"])
-        self.assertEqual((len(self.laut), len(self.leise)), (2, 1))
+        self.assertEqual((len(self.laut), len(self.leise)), (2, 2))  # GELB: Lead und Verkaeufer-Text
         self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
 
-    def test_verhandeln(self):
-        # VK 134 -> Zielpreis 76, 25 % Nachlass erreicht bei 101,33
-        self.assertEqual(self.los(100, vb=True), "VERHANDELN")
-        self.assertTrue(self.leise[0].startswith(
-            "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
-            "Angebot 100 € VB | EK bei 76 €: 86,79 € (inkl. 5 % + 6,99 € Versand) | VK 134 €\n"), self.leise[0])
-        self.assertIn("76 €", self.leise[1])
-        self.assertEqual(self.los(102, vb=True), "ROT")           # zu weit weg
-        self.assertEqual(self.los(100), "ROT")                    # Festpreis
-        self.assertEqual(self.los(45, wert=70, vb=True), "ROT")   # unter 30 EUR Gewinn zum Zielpreis
-        self.assertIsNone(self.los(100, vb=True, description="defekt"))
-        self.assertEqual((len(self.leise), self.laut), (2, []))
-        self.assertEqual(self.gruppe, self.leise)
+    def test_vb_wie_der_agent_es_liefert(self):
+        self.assertTrue(B.ist_vb({"price": {"price_type": "PLEASE_CONTACT", "negotiable": False}}))
+        self.assertFalse(B.ist_vb({"price": {"price_type": "SPECIFIED_AMOUNT", "negotiable": False}}))
 
-    def test_gelb_vb_bekommt_text(self):
-        self.assertEqual(self.los(95, vb=True), "GELB")
-        self.assertEqual(len(self.leise), 2)
-        self.assertIn("🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nEK bei 76 €: 86,79 €", self.leise[0])
+    def test_was_sich_nicht_lohnt_kommt_nicht_sofort(self):
+        # VK 134: GELB bis 101,82, 0 EUR Gewinn bei 120,96
+        self.assertEqual([self.los(p, vb=True) for p in (102, 110, 120)], ["ROT"] * 3)
+        self.assertEqual((self.laut, self.leise, self.gruppe), ([], [], []))
+        self.assertEqual(B.vormerken.call_count, 3)      # aber alle fuer die Morgenliste
+
+    def test_gelb_bekommt_immer_text(self):
+        for vb in (True, False):
+            self.leise.clear()
+            self.assertEqual(self.los(98, vb=vb), "GELB")
+            self.assertEqual(len(self.leise), 2)
+            self.assertIn("🤝 BIETE 89 € | 25 % Marge | 34 € Gewinn\nEK bei 89 €: 100,44 €", self.leise[0])
+            self.assertIn("für 89 € plus Versand", self.leise[1])     # frisch: hoechstens 10 % weniger
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))

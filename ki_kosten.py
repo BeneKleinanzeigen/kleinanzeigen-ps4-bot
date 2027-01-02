@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATEI = os.path.join(HERE, "ki_kosten.jsonl")
 LEADS = os.path.join(HERE, "leads_gemeldet.jsonl")   # schreibt bewertung.py bei jeder Meldung
+MORGENLISTE = os.path.join(HERE, "morgenliste.json")    # schreibt ankauf.py
 
 # US-Dollar pro 1 Million Tokens (Eingabe, Ausgabe), Anthropic-Listenpreise Stand Nov 2026
 PREISE = {
@@ -121,10 +122,10 @@ def berlin_jetzt():
         return datetime.now()
 
 
-def lade(datei=DATEI):
+def lade(datei=None):
     out = []
     try:
-        for z in open(datei, encoding="utf-8"):
+        for z in open(datei or DATEI, encoding="utf-8"):
             try:
                 out.append(json.loads(z))
             except Exception:
@@ -148,6 +149,7 @@ def kurz(modell):
     return modell or "?"
 
 
+ZIEL_EUR = 1000   # Bene, 28.12.2026: Januar bis Februar jeden Tag
 LEAD_SYMBOL = [("TOP", "🔥"), ("GRUEN", "🟢"), ("GELB", "🟡"), ("VERHANDELN", "🤝")]
 
 
@@ -161,6 +163,8 @@ def lead_zeilen(ab, kosten_usd):
     if not leads:
         return ["Gemeldete Leads: keine"]
     aus = [f"Gemeldete Leads: {len(leads)}"]
+    summe = sum(z.get("angebot") or 0 for z in leads)
+    aus.append(f"Zusammen {summe:.0f} € Angebotspreis (Ziel: {ZIEL_EUR} € Einkauf am Tag)")
     for geraet in ("PS4", "Wii"):
         eigene = [z for z in leads if z.get("geraet") == geraet]
         if eigene:
@@ -170,6 +174,26 @@ def lead_zeilen(ab, kosten_usd):
     gut = sum(1 for z in leads if z.get("stufe") in ("TOP", "GRUEN"))
     if gut:
         aus.append(f"Davon richtig gut (🔥/🟢): {gut}, KI-Kosten pro gutem Lead ca. {eur(kosten_usd / gut)}")
+    return aus
+
+
+def morgenliste_zeilen(ab, jetzt):
+    """Seit ab fuer die 4-Tage-Liste gespeicherte Inserate, dazu wie viele morgen um 8 Uhr dran sind."""
+    try:
+        with open(MORGENLISTE, encoding="utf-8") as f:
+            alle = list(json.load(f).values())
+    except (OSError, ValueError):
+        alle = []
+    neu = [e for e in alle if e.get("seit", 0) >= ab]
+    aus = [f"Neu für die 4-Tage-Liste: {len(neu)}"]
+    if neu:
+        aus[0] += " (" + ", ".join(f"{g} {sum(e.get('geraet') == g for e in neu)}" for g in ("PS4", "Wii")) + ")"
+    schon = sum(bool(e.get("gemeldet")) for e in neu)
+    if schon:
+        aus.append(f"Davon kamen {schon} auch schon als Lead (🟡/🤝)")
+    grenze = jetzt.date() + timedelta(days=1 - 4)
+    dran = sum(datetime.fromtimestamp(e.get("seit", 0), jetzt.tzinfo).date() <= grenze for e in alle)
+    aus.append(f"Morgen um 8 Uhr sind {dran} dran, verkaufte lasse ich vorher weg")
     return aus
 
 
@@ -207,6 +231,7 @@ def bericht():
             zeilen.append(f"• {name}: {eur(d['usd'])} ({d['n']} Anfragen; {mod})")
 
     zeilen += ["", *lead_zeilen(start_24h, summe)]
+    zeilen += ["", *morgenliste_zeilen(start_24h, jetzt)]
 
     # letzte 7 Tage (Abend 22 Uhr bis Abend 22 Uhr)
     zeilen.append("")

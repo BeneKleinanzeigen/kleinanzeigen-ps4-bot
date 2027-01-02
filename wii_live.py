@@ -4,9 +4,9 @@ LIVE-Meldungen fuer neue Nintendo-Wii-Inserate (Wii, Wii mini, Wii U).
 
 Schaut bei jedem Aufruf die erste Suchseite "wii" (Konsolen, neueste zuerst) an. Jedes Inserat,
 das noch nicht gesehen wurde, wird mit denselben Regeln wie die Wii-Alt-Suche geprueft
-(Konto >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
+(Konto >= 5 Tage mit "Sicher bezahlen", sonst >= 6 Monate, keine Betrugs-/Defekt-Texte, Foto-Pruefung Haiku + Opus mit Wii-Logo,
 Benes Preisliste als VK) und nach Marge in Prozent bewertet, genau wie die PS4 (bewertung.py):
-TOP/GRUEN sofort mit Ton, GELB und Verhandlungs-Leads ohne Ton, alle auch in die WhatsApp-Gruppe.
+TOP/GRUEN sofort mit Ton, GELB ohne Ton, alle auch in die WhatsApp-Gruppe.
 
 Laeuft per cron jede Minute (siehe wii_live_einrichten.sh):
     * * * * * cd /root/ps4bot && flock -n /tmp/wii_live.lock python3 wii_live.py >> wii_live.log 2>&1
@@ -28,6 +28,7 @@ import wii_altleads as W
 
 GESEHEN = os.path.join(A.HERE, "wii_live_gesehen.json")
 SUCHBEGRIFFE = ["wii"]
+W.KONTO_TAGE_SICHER = 5     # Bene, 29.12.: mit "Sicher bezahlen" reicht ein 5 Tage altes Konto (vorher 30)
 MAX_NEU_PRO_LAUF = 15      # Sicherheitsgrenze, falls die Suche ploetzlich viele "neue" liefert
 
 
@@ -81,9 +82,17 @@ def fingerabdruck(a):
     return f"{t}|{a['preis'] or 0}|{o}"
 
 
+# In W.SCHLECHTE_WOERTER steckt "kaufe" auch in "verkaufe" und "zu verkaufen": diese Woerter nur als ganzes Wort
+GANZE_WOERTER = {"kaufe": r"\b(kaufe|kaufen)\b", "suche": r"\bsuche\b", "tausch": r"^\s*tausch|\btausche\b"}
+
+
+def schlechter_titel(tl):
+    return any(re.search(GANZE_WOERTER[w], tl) if w in GANZE_WOERTER else w in tl for w in W.SCHLECHTE_WOERTER)
+
+
 def titel_ok(a):
     tl = " " + a["titel"].lower() + " "
-    if any(w in tl for w in W.SCHLECHTE_WOERTER):
+    if schlechter_titel(tl):
         return False
     if not W.WII_PFLICHT.search(tl):
         return False
@@ -117,6 +126,7 @@ def pruefe_inserat(a, env, jetzt):
     # Opus prueft nur, wenn nach der Vorpruefung mindestens GELB moeglich ist
     e, info = W.pruefe(W.bild_urls(html), a["preis"], B.gelb_schwelle(a["preis"]), env["ANTHROPIC_API_KEY"])
     if not e:
+        B.nachholen(a["id"], a["url"], a["titel"], "Wii", info, bool(a.get("direkt")))
         return False, "Foto-Pruefung fehlgeschlagen: " + info, a
     a.update(foto=True, variante=e["variante"], wert=e["wert"],
              fspiele=e.get("spiele", []), sonstige=e.get("sonstige", 0), teile=e.get("teile", []),
@@ -127,8 +137,11 @@ def pruefe_inserat(a, env, jetzt):
     a["genau"] = " + " in str(e.get("modell"))     # Haiku UND Opus haben geprueft
     text_ = (f"{b['stufe']} (VK {a['wert']:g}, EK {b['ek']:.2f}, Gewinn {b['gewinn']:.2f}, "
              f"Marge {b['marge'] * 100:.1f} %{', VB' if a['vb'] else ''})")
-    # Verhandeln nur mit genauer Foto-Pruefung: die Vorpruefung allein ist bei der Wii zu ungenau
-    return b["stufe"] != "ROT" or (a["vb"] and a["genau"] and B.lohnt_verhandeln(b)), text_, a
+    if b["stufe"] in ("ROT", "GELB"):              # in 4 Tagen verhandeln (ohne KI)
+        B.vormerken(a["id"], a["url"], a["titel"], "Wii", b, not a.get("direkt"),
+                    W.inhalt_text(a).replace(" | ", ", "), a["genau"],
+                    b["stufe"] == "GELB")
+    return b["stufe"] != "ROT", text_, a
 
 
 def ist_vb(a, html):
@@ -165,7 +178,7 @@ def leise_senden(env, text_):
 
 def melde(a, laut, leise, gruppe=None):
     return B.melden(a["bew"], W.inhalt_text(a).replace(" | ", ", "), a["url"], a["vb"], a["genau"],
-                    laut, leise, geraet(a), hinweis(a), gruppe)
+                    laut, leise, geraet(a), "\n".join(filter(None, [a.get("zusatz"), hinweis(a)])), gruppe)
 
 
 def main():
