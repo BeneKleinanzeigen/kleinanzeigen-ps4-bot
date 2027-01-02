@@ -36,7 +36,7 @@ preise.update(bewertung.PREISE)   # Bene, 29.12.2026
 with open(sys.argv[2] + "/pricelist.json", "w", encoding="utf-8") as f:
     f.write(json.dumps(preise, ensure_ascii=False, indent=2) + "\n")
 PY
-sed '/^KONSOLENWERT = /s/"PS4 Pro": 110/"PS4 Pro": 112/' altleads.py > "$NEU/altleads.py"   # Fat 70 und Slim 80 stehen dort schon
+sed '/^KONSOLENWERT = /s/"PS4 Pro": 110/"PS4 Pro": 112/; s/"game_flat_price": 3,/"game_flat_price": 4,/; s/"game_flat_price", 3)/"game_flat_price", 4)/' altleads.py > "$NEU/altleads.py"   # Fat 70 und Slim 80 stehen dort schon
 # Passen die neuen Dateien zu den uebrigen auf dem Server? (keine KI, keine Nachrichten)
 PYTHONDONTWRITEBYTECODE=1 python3 - "$NEU" "$PWD" <<'PY' || abbruch "die Dateien passen nicht zusammen"
 import sys
@@ -76,4 +76,7 @@ python3 ankauf.py liste_gesehen   # vor neue_preise: betrifft nur Server, auf de
 python3 ankauf.py neue_preise
 nohup python3 ankauf.py neue_leads >> ankauf.log 2>&1 &
 echo
+echo "Spiele: $(grep -ho '"game_flat_price"[^0-9]*[0-9]*' pricelist.json bewertung.py altleads.py | grep -o '[0-9]*$' | sort -u | tr '\n' ' ')EUR je Stueck"
+echo "Morgenlisten bisher:"
+grep -a " Liste: " ankauf.log 2>/dev/null | tail -6
 python3 ankauf.py zahlen

@@ -93,25 +93,13 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((len(self.laut), len(self.leise)), (2, 2))  # GELB: Lead und Verkaeufer-Text
         self.assertEqual(self.gruppe, self.leise)  # laut schickt selbst in die Gruppe
 
-    def test_verhandeln_auch_bei_festpreis(self):
-        # VK 134: GELB bis 101,82, ab 8 EUR Gewinn bis 113,34, 0 EUR Gewinn bei 120,96
-        for vb, wort in ((True, "VB"), (False, "Festpreis")):
-            self.leise.clear()
-            self.assertEqual(self.los(105, vb=vb), "VERHANDELN")
-            self.assertTrue(self.leise[0].startswith(
-                "🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nPS4 Slim, 2 Controller, 10 Spiele\n"
-                f"Angebot 105 € {wort} (17 € Gewinn) | EK bei 76 €: 86,79 €"), self.leise[0])
-            self.assertIn("für 76 € plus Versand", self.leise[1])
-        self.assertEqual(self.los(113), "VERHANDELN")
-        self.assertIn("für 80 € plus Versand", self.leise[-1])     # nie mehr als 30 % weniger
-        self.assertEqual((self.laut, self.gruppe[-2:]), ([], self.leise[-2:]))
-
     def test_vb_wie_der_agent_es_liefert(self):
         self.assertTrue(B.ist_vb({"price": {"price_type": "PLEASE_CONTACT", "negotiable": False}}))
         self.assertFalse(B.ist_vb({"price": {"price_type": "SPECIFIED_AMOUNT", "negotiable": False}}))
 
-    def test_plus_minus_null_kommt_nicht_sofort(self):
-        self.assertEqual([self.los(p, vb=True) for p in (114, 118, 120)], ["ROT"] * 3)
+    def test_was_sich_nicht_lohnt_kommt_nicht_sofort(self):
+        # VK 134: GELB bis 101,82, 0 EUR Gewinn bei 120,96
+        self.assertEqual([self.los(p, vb=True) for p in (102, 110, 120)], ["ROT"] * 3)
         self.assertEqual((self.laut, self.leise, self.gruppe), ([], [], []))
         self.assertEqual(B.vormerken.call_count, 3)      # aber alle fuer die Morgenliste
 
@@ -120,7 +108,8 @@ class Ablauf(unittest.TestCase):
             self.leise.clear()
             self.assertEqual(self.los(98, vb=vb), "GELB")
             self.assertEqual(len(self.leise), 2)
-            self.assertIn("🤝 BIETE 76 € | 35 % Marge | 47 € Gewinn\nEK bei 76 €: 86,79 €", self.leise[0])
+            self.assertIn("🤝 BIETE 89 € | 25 % Marge | 34 € Gewinn\nEK bei 89 €: 100,44 €", self.leise[0])
+            self.assertIn("für 89 € plus Versand", self.leise[1])     # frisch: hoechstens 10 % weniger
 
     def test_defekt_ohne_ki_und_ohne_meldung(self):
         self.assertIsNone(self.los(70, description="Laufwerk defekt"))
